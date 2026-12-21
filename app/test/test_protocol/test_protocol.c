@@ -128,6 +128,20 @@ static void test_sta(void) {
   TEST_ASSERT_NOT_NULL(strstr(cap, "servo.mode=2"));
 }
 
+static void test_sta_reports_live_sync_flags(void) {
+  shared.scales[0].syncEnable = 1;
+  shared.scales[3].syncEnable = 1;
+  run("sta");
+  TEST_ASSERT_NOT_NULL(strstr(cap, "scales.sync=1,0,0,1\n"));
+
+  capReset();
+  shared.scales[0].syncEnable = 0;
+  shared.scales[1].syncEnable = 1;
+  run("sta");
+  TEST_ASSERT_NOT_NULL(strstr(cap, "scales.sync=0,1,0,1\n"));
+  TEST_ASSERT_EQUAL_UINT16(0, shared.fastData.servoMode);
+}
+
 static void test_settings_dumps_all(void) {
   run("settings");
   TEST_ASSERT_NOT_NULL(strstr(cap, "scales.pos="));
@@ -378,6 +392,7 @@ int main(void) {
   RUN_TEST(test_get_array_grouped);
   RUN_TEST(test_servo_desired_is_read_only);
   RUN_TEST(test_sta);
+  RUN_TEST(test_sta_reports_live_sync_flags);
   RUN_TEST(test_settings_dumps_all);
   RUN_TEST(test_error_unknown_command);
   RUN_TEST(test_error_unknown_variable);

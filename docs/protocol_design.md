@@ -26,7 +26,7 @@ line protocol over RS485, and later add firmware update over the same bus.
 ### A.2 Commands (initial set)
 | Command | Args | Action | Response |
 |---|---|---|---|
-| `sta` | — | Fast read: scale pos/speed + servo pos/speed/tgt/mode (tight poll loop). | `scales.pos=…` + `scales.speed=…` + `servo.pos=…` + `servo.speed=…` + `servo.tgt=…` + `servo.mode=…` + empty line |
+| `sta` | — | Fast read: scale pos/speed/sync + servo pos/speed/tgt/mode (tight poll loop). | `scales.pos=…` + `scales.speed=…` + `servo.pos=…` + `servo.speed=…` + `servo.tgt=…` + `servo.mode=…` + `scales.sync=…` + empty line |
 | `set` | `<name> [idx] <value>` | Set a variable (idx required for arrays). | empty line (or `error=…`) |
 | `get` | `<name>` | Read a whole variable. | `<name>=<v[,v…]>` + empty line |
 | `settings` | — | Dump every configured variable. | all `key=value` lines + empty line |
@@ -102,9 +102,11 @@ can change between reads. Use `get servo.desired` for diagnostics without
 adding traffic to the fast poll.
 
 `sta` = `scales.pos` + `scales.speed` + `servo.pos` + `servo.speed` + `servo.tgt` +
-`servo.mode` (same keys/source as `get`). The servo fields let the host poll loop detect
-move completion (`servo.tgt == 0`) and track enable/mode in a single round-trip — added
-2026-06-29 for the drDRO-software (RCP) port.
+`servo.mode` + `scales.sync` (same keys and sources as `get`). The last field gives
+the current per-input sync flags without a separate request. For four 0/1 values
+it adds 20 bytes, about 1.74 ms at 115200 baud with 8N1 framing. Older firmware
+omits this field. Clients should keep their previous sync state when it is absent.
+Fields are sampled separately, so a transition can span consecutive replies.
 
 ### A.5 Concurrency (CONFIRMED approach)
 TIM9 ISR touches `shared` at high rate while `set` writes from the command task.
