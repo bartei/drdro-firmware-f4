@@ -99,6 +99,21 @@ static void test_get_array_grouped(void) {
   TEST_ASSERT_NOT_NULL(strstr(cap, "scales.num=1,2,3,4"));
 }
 
+static void test_servo_desired_is_read_only(void) {
+  shared.servo.currentSteps = 1234;
+  shared.servo.desiredSteps = UINT32_MAX;
+  shared.servo.stepsToGo = -42;
+  run("get servo.desired");
+  TEST_ASSERT_NOT_NULL(strstr(cap, "servo.desired=4294967295\n"));
+  capReset();
+  run("set servo.desired 42");
+  TEST_ASSERT_NOT_NULL(strstr(cap, "error=read-only"));
+  TEST_ASSERT_EQUAL_UINT32(UINT32_MAX, shared.servo.desiredSteps);
+  capReset();
+  run("sta");
+  TEST_ASSERT_NULL(strstr(cap, "servo.desired="));
+}
+
 static void test_sta(void) {
   shared.scales[0].position = 10; shared.scales[1].position = 20;
   shared.scales[0].speed = 5;
@@ -118,6 +133,7 @@ static void test_settings_dumps_all(void) {
   TEST_ASSERT_NOT_NULL(strstr(cap, "scales.pos="));
   TEST_ASSERT_NOT_NULL(strstr(cap, "servo.max="));
   TEST_ASSERT_NOT_NULL(strstr(cap, "diag.cycles="));
+  TEST_ASSERT_NOT_NULL(strstr(cap, "servo.desired="));
 }
 
 static void test_error_unknown_command(void) {
@@ -360,6 +376,7 @@ int main(void) {
   RUN_TEST(test_set_get_index_speed);
   RUN_TEST(test_set_array_element);
   RUN_TEST(test_get_array_grouped);
+  RUN_TEST(test_servo_desired_is_read_only);
   RUN_TEST(test_sta);
   RUN_TEST(test_settings_dumps_all);
   RUN_TEST(test_error_unknown_command);

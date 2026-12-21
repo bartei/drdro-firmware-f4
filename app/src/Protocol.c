@@ -123,6 +123,7 @@ static const var_entry_t kVars[] = {
   { "servo.idx",     OFF(servo.indexSpeed),           VT_F32, 1, 0, 0    },
   { "servo.mode",    OFF(fastData.servoMode),         VT_U16, 1, 0, 0    },
   { "servo.pos",     OFF(servo.currentSteps),         VT_U32, 1, 0, V_RO },
+  { "servo.desired", OFF(servo.desiredSteps),         VT_U32, 1, 0, V_RO },
   { "servo.speed",   OFF(servo.currentSpeed),         VT_F32, 1, 0, V_RO },
   { "servo.tgt",     OFF(servo.stepsToGo),            VT_I32, 1, 0, 0    },
   { "diag.cycles",   OFF(fastData.cycles),            VT_U32, 1, 0, V_RO },
