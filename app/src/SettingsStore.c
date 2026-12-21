@@ -29,9 +29,11 @@ static void shared_to_settings(const rampsSharedData_t *sh, settings_t *s) {
 
 static void settings_to_shared(const settings_t *s, rampsSharedData_t *sh) {
   for (int i = 0; i < SCALES_COUNT; i++) {
-    sh->scales[i].syncRatioNum = s->scale_num[i];
-    sh->scales[i].syncRatioDen = s->scale_den[i];
-    sh->scales[i].syncEnable   = s->scale_sync[i];
+    /* Older firmware could save den=0. Load it as a stopped, unsynced scale. */
+    int valid = s->scale_den[i] != 0;
+    sh->scales[i].syncRatioNum = valid ? s->scale_num[i] : 0;
+    sh->scales[i].syncRatioDen = valid ? s->scale_den[i] : 1;
+    sh->scales[i].syncEnable   = valid ? s->scale_sync[i] : 0;
     sh->scales[i].filterValue  = s->scale_filter[i];
   }
   sh->servo.maxSpeed     = s->servo_max;
