@@ -17,6 +17,7 @@
  */
 #include <math.h>
 #include "Ramps.h"
+#include "RatioStep.h"
 #include "Scales.h"
 #include "Protocol.h"
 
@@ -101,14 +102,6 @@ void RampsStart(rampsHandler_t *rampsData) {
 
   // Start synchro interrupt
   HAL_TIM_Base_Start_IT(rampsData->synchroRefreshTimer);
-}
-
-static inline void
-deltaPositionAndError(int32_t currentValue, int32_t ratioNum, int32_t ratioDen, deltaPosError_t *data) {
-  int32_t startValue = (int16_t) (currentValue - data->oldPosition) * ratioNum + data->error;
-  data->oldPosition = currentValue;
-  data->scaledDelta = (int32_t) (startValue / ratioDen);
-  data->error = (int32_t) (startValue % ratioDen);
 }
 
 static inline void updateIndexingPosition(rampsHandler_t *data) {
