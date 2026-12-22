@@ -19,6 +19,7 @@
 #include "Ramps.h"
 #include "Scales.h"
 #include "Protocol.h"
+#include "FollowMonitor.h"
 
 uint16_t servoCycles = 0;
 uint16_t servoCyclesCounter = 0;
@@ -374,5 +375,7 @@ _Noreturn void servoEnableTask(void *argument) {
 
     if (shared->fastData.servoMode != 0) gpioReset(ENA_GPIO_PORT, ENA_PIN);
     if (shared->fastData.servoMode == 0) gpioSet(ENA_GPIO_PORT, ENA_PIN);
+
+    FollowMonitorPoll(shared);   /* advisory: reads motion state, changes none of it */
   }
 }

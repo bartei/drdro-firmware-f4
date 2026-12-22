@@ -117,9 +117,9 @@ requests may carry an optional `*HH` XOR-8 checksum.
 
 **Application** (USART1 @ 115200): `sta` (scale + servo position/speed), `get`/`set`
 `<var>`, `settings`, `save`/`load` (persist/reload to flash), `bank [<0|1>]`, `rollback`,
-`version`, `help`, `update` (enter bootloader), `reset`.
+`link` (advisory following error, [docs/following_error.md](docs/following_error.md)), `version`, `help`, `update` (enter bootloader), `reset`.
 Variables include `scales.{pos,speed,num,den,sync}` (4-element arrays), `servo.{max,acc,
-jog,mode,pos,speed,tgt}`, `diag.{cycles,interval}`.
+jog,mode,pos,speed,tgt}`, `diag.{cycles,interval}`, read-only `link.*`.
 
 **Bootloader** (greets `bootloader=ready`): `version`, `info` (banks: mode/active/loaded/
 validity), `bank [<0|1>]`, `boot.mode <app|bl>`, `flash <0|1>` (YMODEM receive into a

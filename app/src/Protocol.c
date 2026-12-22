@@ -18,6 +18,7 @@
 #include "Protocol.h"
 #include "Bootloader.h"
 #include "SettingsStore.h"
+#include "FollowMonitor.h"
 
 /* ---- bound UART + shared data ------------------------------------------- */
 static UART_HandleTypeDef *sUart = NULL;
@@ -127,6 +128,18 @@ static const var_entry_t kVars[] = {
   { "servo.tgt",     OFF(servo.stepsToGo),            VT_I32, 1, 0, 0    },
   { "diag.cycles",   OFF(fastData.cycles),            VT_U32, 1, 0, V_RO },
   { "diag.interval", OFF(fastData.executionInterval), VT_U32, 1, 0, V_RO },
+  /* following error: read-only here; configured as a whole by the `link` command */
+  { "link.valid",    OFF(follow.valid),     VT_U16, 1, 0, V_RO },
+  { "link.alarm",    OFF(follow.alarm),     VT_U16, 1, 0, V_RO },
+  { "link.error",    OFF(follow.error),     VT_I32, 1, 0, V_RO },
+  { "link.scale",    OFF(follow.scale),     VT_U16, 1, 0, V_RO },
+  { "link.num",      OFF(follow.num),       VT_I32, 1, 0, V_RO },
+  { "link.den",      OFF(follow.den),       VT_I32, 1, 0, V_RO },
+  { "link.tol",      OFF(follow.tolerance), VT_U32, 1, 0, V_RO },
+  { "link.refsteps", OFF(follow.refSteps),  VT_U32, 1, 0, V_RO },
+  { "link.refpos",   OFF(follow.refPos),    VT_I32, 1, 0, V_RO },
+  { "link.steps",    OFF(follow.steps),     VT_U32, 1, 0, V_RO },
+  { "link.pos",      OFF(follow.pos),       VT_I32, 1, 0, V_RO },
   { NULL, 0, 0, 0, 0, 0 },
 };
 
@@ -204,6 +217,9 @@ static void cmdSet(int argc, char **argv) {
   /* the encoder filter is live hardware state, not just a variable — reprogram it */
   if (strcmp(v->name, "scales.filt") == 0)
     setScaleFilter(sShared->scales[idx].timerHandle, sShared->scales[idx].filterValue);
+  /* a rewritten position is not travel: the following-error reference is void */
+  if (strcmp(v->name, "scales.pos") == 0)
+    FollowMonitorPositionRewritten(sShared, idx);
   /* success: no body line; respEnd() emits crc + empty line */
 }
 static void cmdSta(int argc, char **argv) {
@@ -215,6 +231,46 @@ static void cmdSta(int argc, char **argv) {
     const var_entry_t *v = findVar(kStaVars[i]);
     if (v) emitVar(v);
   }
+}
+
+/* Whole-token integer within [lo, hi]; 0 ok. */
+static int parseBounded(const char *s, long long lo, long long hi, long long *out) {
+  char *end = NULL;
+  long long x = strtoll(s, &end, 0);
+  if (end == s || *end || x < lo || x > hi) return -1;
+  *out = x;
+  return 0;
+}
+
+/* link                                                    report
+ * link off                                                stop, clear
+ * link <scale> <num> <den> <tol> [<refsteps> <refpos>]    validate all, then apply
+ * One command carries the whole configuration so that no partial one is ever live. */
+static void cmdLink(int argc, char **argv) {
+  if (argc == 2 && strcmp(argv[1], "off") == 0) {
+    FollowMonitorStop(sShared);
+  } else if (argc == 5 || argc == 7) {
+    long long scale, num, den, tol, refSteps = 0, refPos = 0;
+    if (parseBounded(argv[1], 0, SCALES_COUNT - 1, &scale) ||
+        parseBounded(argv[2], INT32_MIN, INT32_MAX, &num) ||
+        parseBounded(argv[3], INT32_MIN, INT32_MAX, &den) ||
+        parseBounded(argv[4], 0, INT32_MAX, &tol) ||
+        (argc == 7 && (parseBounded(argv[5], 0, UINT32_MAX, &refSteps) ||
+                       parseBounded(argv[6], INT32_MIN, INT32_MAX, &refPos)))) {
+      respError("value out of range"); return;
+    }
+    followConfig_t cfg = { (uint16_t)scale, (int32_t)num, (int32_t)den, (uint32_t)tol };
+    uint32_t rs = (uint32_t)refSteps;
+    int32_t  rp = (int32_t)refPos;
+    int rc = FollowMonitorStart(sShared, &cfg, argc == 7 ? &rs : NULL, argc == 7 ? &rp : NULL);
+    if (rc != 0) { respError(rc == -2 ? "busy" : "value out of range"); return; }
+  } else if (argc != 1) {
+    respError("usage: link [off | <scale> <num> <den> <tol> [<refsteps> <refpos>]]"); return;
+  }
+  /* The monitor task has lower priority than this one and updates under a
+   * scheduler lock, so these fields all come from the same sample. */
+  for (const var_entry_t *v = kVars; v->name; v++)
+    if (strncmp(v->name, "link.", 5) == 0) emitVar(v);
 }
 
 /* Enter the IAP bootloader: arm the handshake word, ack, then reset (done in
@@ -275,6 +331,7 @@ static const cmd_t kCommands[] = {
   { "sta",      cmdSta,      "fast read: scale pos/speed + servo pos/speed/tgt/mode" },
   { "set",      cmdSet,      "set <name> [idx] <value>" },
   { "get",      cmdGet,      "get <name>" },
+  { "link",     cmdLink,     "link [off|<scale> <num> <den> <tol> [<refsteps> <refpos>]] - following error" },
   { "settings", cmdSettings, "dump all variables" },
   { "save",     cmdSave,     "persist settings to flash (motion stopped)" },
   { "load",     cmdLoad,     "reload settings from flash" },

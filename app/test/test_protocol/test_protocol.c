@@ -11,6 +11,9 @@
 #include "SettingsStore.h"
 #include "Settings.h"
 #include "FollowError.h"
+#include "FollowMonitor.h"
+
+int mockKernelLockDepth;
 
 /* ---- SettingsStore stubs (real impl is HW-only; no flash here) ----------- */
 void    SettingsApply(rampsSharedData_t *s)      { (void)s; }
@@ -25,7 +28,7 @@ static TIM_HandleTypeDef *filtHandle; static uint16_t filtValue; static int filt
 void setScaleFilter(TIM_HandleTypeDef *t, uint16_t f) { filtHandle = t; filtValue = f; filtCalls++; }
 
 /* ---- TX capture (called by the mock HAL_UART_Transmit) ------------------- */
-static char   cap[1024];
+static char   cap[2048];
 static size_t capLen;
 void MockUartCapture(const uint8_t *d, uint16_t n) {
   if (capLen + n < sizeof(cap)) { memcpy(cap + capLen, d, n); capLen += n; cap[capLen] = 0; }
@@ -361,6 +364,107 @@ static void test_follow_simulated_lost_steps(void) {
   expectFollow(-120, 1);
 }
 
+/* ---- following error: protocol + sampling -------------------------------- */
+static void expectReply(const char *line) {
+  char want[64]; snprintf(want, sizeof(want), "%s\n", line);
+  TEST_ASSERT_NOT_NULL_MESSAGE(strstr(cap, want), line);
+}
+static void send(const char *line) { capReset(); run(line); }
+static void poll(void) { FollowMonitorPoll(&shared); TEST_ASSERT_EQUAL_INT(0, mockKernelLockDepth); }
+
+static void test_link_boots_off(void) {
+  shared.scales[0].position = 999; poll();
+  send("link");
+  expectReply("link.valid=0"); expectReply("link.alarm=0"); expectReply("link.error=0");
+}
+static void test_link_start_captures_reference(void) {
+  shared.servo.currentSteps = 700; shared.scales[2].position = -300;
+  send("link 2 -4 1 8");
+  TEST_ASSERT_NULL(strstr(cap, "error=v"));
+  expectReply("link.valid=1"); expectReply("link.error=0"); expectReply("link.scale=2");
+  expectReply("link.num=-4"); expectReply("link.den=1"); expectReply("link.tol=8");
+  expectReply("link.refsteps=700"); expectReply("link.refpos=-300");
+  TEST_ASSERT_EQUAL_INT(0, mockKernelLockDepth);
+  shared.servo.currentSteps = 710; shared.scales[2].position = -349;
+  poll();
+  send("get link.error"); expectReply("link.error=-9");
+  send("get link.alarm"); expectReply("link.alarm=1");
+}
+static void test_link_explicit_reference(void) {
+  shared.servo.currentSteps = 110; shared.scales[1].position = 60;
+  send("link 1 1 1 2 100 45");
+  expectReply("link.error=5"); expectReply("link.alarm=1");
+  expectReply("link.refsteps=100"); expectReply("link.refpos=45");
+  expectReply("link.steps=110"); expectReply("link.pos=60");
+}
+static void test_link_uses_emitted_not_requested_steps(void) {
+  send("link 0 1 1 0");
+  shared.servo.desiredSteps = 100000;           /* requested far ahead of pulses */
+  poll();
+  send("link"); expectReply("link.error=0"); expectReply("link.alarm=0");
+  shared.servo.currentSteps = 3; shared.scales[0].position = 3;
+  poll();
+  send("link"); expectReply("link.error=0"); expectReply("link.steps=3");
+}
+static void test_link_rejects_without_changing_active(void) {
+  send("link 1 3 4 25");
+  followError_t before = shared.follow;
+  const char *bad[] = {
+    "link 4 1 1 1", "link -1 1 1 1", "link 0 0 1 1", "link 0 1 0 1", "link 0 1 -1 1",
+    "link 0 1000001 1 1", "link 0 1 1000001 1", "link 0 1 1 -1", "link 0 1 1 2147483648",
+    "link 0 1x 1 1", "link 0 99999999999999999999 1 1", "link 0 1 1 1 -1 0",
+    "link 0 1 1 1 0 2147483648",
+  };
+  for (unsigned i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+    send(bad[i]);
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(cap, "error=value out of range"), bad[i]);
+    TEST_ASSERT_EQUAL_MEMORY_MESSAGE(&before, &shared.follow, sizeof(before), bad[i]);
+  }
+  const char *usage[] = { "link 0", "link 0 1 1", "link 0 1 1 1 5", "link 0 1 1 1 5 5 5", "link on" };
+  for (unsigned i = 0; i < sizeof(usage) / sizeof(usage[0]); i++) {
+    send(usage[i]);
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(cap, "error=usage: link"), usage[i]);
+    TEST_ASSERT_EQUAL_MEMORY_MESSAGE(&before, &shared.follow, sizeof(before), usage[i]);
+  }
+  send("set link.tol 1"); expectReply("error=read-only");
+  send("set link.num 1"); expectReply("error=read-only");
+}
+static void test_link_off(void) {
+  send("link 1 3 4 25");
+  send("link off");
+  expectReply("link.valid=0"); expectReply("link.num=0"); expectReply("link.tol=0");
+}
+static void test_link_rewritten_feedback_position_invalidates(void) {
+  send("link 1 1 1 0");
+  shared.scales[1].position = 9; poll();
+  send("set scales.pos 0 0");                   /* another scale: reference stands */
+  send("link"); expectReply("link.valid=1"); expectReply("link.error=9");
+  send("set scales.pos 1 junk");                /* rejected write: reference stands */
+  send("link"); expectReply("link.valid=1");
+  send("set scales.pos 1 0");
+  poll();
+  send("link");
+  expectReply("link.valid=0"); expectReply("link.alarm=0"); expectReply("link.error=0");
+  expectReply("link.scale=1");
+  send("link 1 1 1 0");                         /* a new start recovers */
+  expectReply("link.valid=1"); expectReply("link.error=0");
+}
+static void test_link_monitor_leaves_motion_alone(void) {
+  send("link 0 1 1 0");
+  shared.fastData.servoMode = 1; shared.servo.desiredSteps = 40; shared.servo.stepsToGo = 5;
+  shared.servo.currentSpeed = 12.0f; shared.scales[0].syncEnable = 1;
+  shared.scales[0].position = 500;              /* large discrepancy */
+  rampsSharedData_t before = shared;
+  poll();
+  TEST_ASSERT_EQUAL_UINT16(1, shared.follow.alarm);
+  before.follow = shared.follow;
+  TEST_ASSERT_EQUAL_MEMORY(&before, &shared, sizeof(shared));
+}
+static void test_link_in_settings_not_in_sta(void) {
+  send("settings"); expectReply("link.valid=0"); expectReply("link.pos=0");
+  send("sta"); TEST_ASSERT_NULL(strstr(cap, "link."));
+}
+
 /* ---- settings: CRC / validate / defaults / ping-pong pick (pure logic) ---- */
 static void test_settings_crc32_vector(void) {
   TEST_ASSERT_EQUAL_HEX32(0xCBF43926, settings_crc32("123456789", 9));  /* CRC-32/ISO-HDLC */
@@ -511,5 +615,14 @@ int main(void) {
   RUN_TEST(test_follow_explicit_reference_offset);
   RUN_TEST(test_follow_invalidate);
   RUN_TEST(test_follow_simulated_lost_steps);
+  RUN_TEST(test_link_boots_off);
+  RUN_TEST(test_link_start_captures_reference);
+  RUN_TEST(test_link_explicit_reference);
+  RUN_TEST(test_link_uses_emitted_not_requested_steps);
+  RUN_TEST(test_link_rejects_without_changing_active);
+  RUN_TEST(test_link_off);
+  RUN_TEST(test_link_rewritten_feedback_position_invalidates);
+  RUN_TEST(test_link_monitor_leaves_motion_alone);
+  RUN_TEST(test_link_in_settings_not_in_sta);
   return UNITY_END();
 }
