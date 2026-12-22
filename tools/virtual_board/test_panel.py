@@ -32,11 +32,17 @@ class Panel(unittest.IsolatedAsyncioTestCase):
         self.link = Link(Machine(preset, **kwargs), self.firmware, follow=follow)
         self.app = create_panel(self.link, Path(self.temp.name) / "kivy")
         window = asyncio.create_task(self.app.async_run(async_lib="asyncio"))
+        self.window = window
         self.addAsyncCleanup(self.close, window)
         await asyncio.wait_for(self.app.ready.wait(), 20)
         await asyncio.sleep(0.3)
 
+    async def close_now(self):
+        await self.close(self.window)
+
     async def close(self, window):
+        if window.done():
+            return
         self.app.stop()
         await asyncio.wait_for(window, 5)
 
@@ -109,6 +115,94 @@ class Panel(unittest.IsolatedAsyncioTestCase):
             Window._focus = True
             await self.assert_still(x.axis)   # focus returning does not resume
             touch.touch_up()
+
+    def key(self, event, name, *modifiers):
+        from kivy.core.window import Keyboard, Window
+        code = Keyboard.keycodes[name]
+        if event == "down":
+            Window.dispatch("on_key_down", code, 0, None, list(modifiers))
+        else:
+            Window.dispatch("on_key_up", code, 0)
+
+    async def test_key_mapping(self):
+        expected = {"mill": ("X", "Y", "Z"), "lathe": ("Z", "X", "T")}
+        for preset, (across, updown, paged) in expected.items():
+            await self.open(preset)
+            rows = {r.axis.name: r for r in self.app.axis_rows}
+            for name, axis, sign in (("right", across, 1), ("left", across, -1),
+                                     ("up", updown, 1), ("down", updown, -1),
+                                     ("pageup", paged, 1), ("pagedown", paged, -1)):
+                with self.subTest(preset=preset, key=name):
+                    self.key("down", name)
+                    self.assertEqual({n: r.axis.rate for n, r in rows.items() if r.axis.rate},
+                                     {axis: sign * self.app.speed})
+                    self.key("up", name)
+                    self.assertFalse(any(r.axis.rate for r in rows.values()))
+            await self.close_now()
+
+    async def test_key_hold_repeat_and_independent_release(self):
+        await self.open()
+        x, y, _ = self.app.axis_rows
+        self.app.speed = 5
+        self.key("down", "right")
+        self.key("down", "up")
+        for _ in range(20):                      # OS key repeat
+            self.key("down", "right")
+        await asyncio.sleep(0.4)
+        self.assertEqual((x.axis.rate, y.axis.rate), (5, 5))
+        self.key("up", "right")                  # one release ends it, whatever the repeats
+        self.assertEqual((x.axis.rate, y.axis.rate), (0, 5))
+        await self.assert_still(x.axis)
+        self.assertTrue(1 < x.axis.position < 4, x.axis.position)
+        self.key("up", "up")
+        await self.assert_still(y.axis)
+        self.key("down", "right")
+        self.key("down", "left")
+        self.assertEqual(x.axis.rate, 0)         # opposite keys cancel
+        self.key("up", "left")
+        self.assertEqual(x.axis.rate, 5)
+        self.key("up", "right")
+        self.assertEqual(x.axis.rate, 0)
+
+    async def test_shift_key_steps_once(self):
+        await self.open()
+        x = self.app.axis_rows[0]
+        self.app.step = 0.01
+        for _ in range(5):
+            self.key("down", "left", "shift")
+        await self.assert_still(x.axis)
+        self.assertEqual(x.axis.position, -0.01)
+        self.key("up", "left")
+
+    async def test_keys_cancel_on_focus_loss(self):
+        await self.open()
+        from kivy.core.window import Window
+        x = self.app.axis_rows[0]
+        self.key("down", "right")
+        Window._focus = False
+        await self.assert_still(x.axis)
+        Window._focus = True
+        self.key("down", "right")                # repeat of the still-held key
+        await self.assert_still(x.axis)
+        self.key("up", "right")
+        self.key("down", "right")
+        self.assertEqual(x.axis.rate, 1)
+        self.key("up", "right")
+
+    async def test_keys_ignored_while_typing(self):
+        await self.open()
+        x = self.app.axis_rows[0]
+        self.key("down", "right")
+        x.entry.focus = True                     # starting to type stops motion
+        await self.assert_still(x.axis)
+        self.key("up", "right")
+        for modifiers in ((), ("shift",)):
+            self.key("down", "up", *modifiers)
+            await self.assert_still(self.app.axis_rows[1].axis)
+            self.key("up", "up")
+        x.entry.focus = False
+        self.key("down", "up", "ctrl")           # window manager shortcuts
+        await self.assert_still(self.app.axis_rows[1].axis)
 
     async def test_spindle_controls(self):
         await self.open(ramp=1e6)

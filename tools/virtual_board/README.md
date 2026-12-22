@@ -32,6 +32,15 @@ that DRO are lost on exit.
   increment, or hold `<< hold` / `hold >>` to move at the selected speed.
   Releasing, losing window focus or minimizing stops the motion; it does not
   resume by itself. Raw is what the firmware reports.
+- **Keys.** With the panel focused, held keys jog at the selected speed and
+  Shift+key moves one step. Right, Up and PageUp are positive. They do nothing
+  while a text field is being edited.
+
+  | Preset | Left/Right | Down/Up | PageDown/PageUp |
+  | --- | --- | --- | --- |
+  | `mill` | X | Y | Z |
+  | `lathe` | Z (carriage) | X (cross slide) | T (tailstock) |
+
 - **Spindle.** RPM setting, direction, backgear (`--gear`, 6:1) and Start/Stop.
   Actual RPM follows a linear ramp (`--ramp`, 600 RPM/s).
 - **Follow mode.** `--follow-spindle` disables Start/Stop: only the firmware

@@ -18,6 +18,18 @@ STEPS = (0.001, 0.01, 0.1, 1.0, 10.0)   # mm
 SPEEDS = (0.1, 1.0, 5.0, 25.0)          # mm/s while held
 HISTORY = 9
 
+LEFT, RIGHT, UP, DOWN, PAGEUP, PAGEDOWN = 276, 275, 273, 274, 280, 281
+
+
+def jog_keys(across, updown, paged):
+    """Keycode to (axis name, direction). Right, Up and PageUp are positive."""
+    return {RIGHT: (across, 1), LEFT: (across, -1), UP: (updown, 1), DOWN: (updown, -1),
+            PAGEUP: (paged, 1), PAGEDOWN: (paged, -1)}
+
+
+# Arrows point the way the machine moves: a lathe's carriage runs left to right.
+KEYS = {"mill": ("X", "Y", "Z"), "lathe": ("Z", "X", "T")}
+
 
 def label(text="", width=None, align="left", **kwargs):
     widget = Label(text=text, halign=align, valign="middle", **kwargs)
@@ -91,10 +103,11 @@ class AxisRow:
         self.app.refresh()
 
     def drive(self):
-        """Move only while a hold button is down."""
+        """Move only while a hold button or a jog key is down."""
         direction = (self.forward.state == "down") - (self.back.state == "down")
+        direction += sum(sign for row, sign in self.app.keys.values() if row is self)
         self.app.link.tick()     # integrate the old rate up to this instant
-        self.axis.rate = direction * self.app.speed
+        self.axis.rate = max(-1, min(1, direction)) * self.app.speed
 
     def cancel(self):
         self.back.state = self.forward.state = "normal"
@@ -126,6 +139,9 @@ class PanelApp(App):
         self.message = ""
         self.reset_armed = 0.0
         self.axis_rows = []
+        self.keys = {}       # jog keys held down: keycode -> (AxisRow, direction)
+        self.blocked = set()  # keys cancelled while down; ignored until released
+        self.entries = []
         self.ready = asyncio.Event()
 
     # ── layout ──────────────────────────────────────────────────────
@@ -147,6 +163,10 @@ class PanelApp(App):
         root.add_widget(row(
             label("Step (mm)", 80), *self.choices("step", STEPS),
             label("Hold (mm/s)", 110, "right"), *self.choices("speed", SPEEDS), height=36))
+        across, updown, paged = KEYS[machine.preset]
+        root.add_widget(row(label(
+            f"Keys: Left/Right = {across}    Down/Up = {updown}    PgDn/PgUp = {paged}"
+            "    (held: hold speed; with Shift: one step)", font_size=14), height=22))
 
         if machine.spindle:
             self.build_spindle(root)
@@ -161,6 +181,12 @@ class PanelApp(App):
                              font_name="RobotoMono-Regular")
         self.history.bind(size=lambda w, size: setattr(w, "text_size", size))
         root.add_widget(self.history)
+        self.entries = [axis_row.entry for axis_row in self.axis_rows]
+        if machine.spindle:
+            self.entries.append(self.rpm_entry)
+        for entry in self.entries:
+            # Start typing and any motion stops.
+            entry.bind(focus=lambda _, focused: focused and self.cancel_holds())
         return root
 
     def choices(self, name, values):
@@ -243,8 +269,34 @@ class PanelApp(App):
         self.refresh()
 
     def cancel_holds(self, *_):
+        self.blocked.update(self.keys)
+        self.keys.clear()
         for axis_row in self.axis_rows:
             axis_row.cancel()
+
+    def key_down(self, _window, key, _scancode, _codepoint, modifiers):
+        names = jog_keys(*KEYS[self.link.machine.preset])
+        if key not in names or any(entry.focus for entry in self.entries):
+            return False
+        if {"ctrl", "alt", "meta"} & set(modifiers):
+            return False
+        if key in self.keys or key in self.blocked:
+            return True     # key repeat from the OS
+        name, sign = names[key]
+        axis_row = next(r for r in self.axis_rows if r.axis.name == name)
+        if "shift" in modifiers:
+            self.keys[key] = (axis_row, 0)
+            axis_row.step(sign)
+        else:
+            self.keys[key] = (axis_row, sign)
+            axis_row.drive()
+        return True
+
+    def key_up(self, _window, key, *_):
+        self.blocked.discard(key)
+        held = self.keys.pop(key, None)
+        if held:
+            held[0].drive()
 
     def focus_changed(self, _, focused):
         if not focused:
@@ -253,7 +305,8 @@ class PanelApp(App):
     # ── lifecycle and display ───────────────────────────────────────
     def on_start(self):
         Window.bind(focus=self.focus_changed, on_minimize=self.cancel_holds,
-                    on_hide=self.cancel_holds)
+                    on_hide=self.cancel_holds, on_key_down=self.key_down,
+                    on_key_up=self.key_up)
         self.timer = Clock.schedule_interval(lambda _: self.refresh(), 1 / 20)
         self.refresh()
         self.ready.set()
@@ -262,7 +315,8 @@ class PanelApp(App):
         self.cancel_holds()
         self.timer.cancel()
         Window.unbind(focus=self.focus_changed, on_minimize=self.cancel_holds,
-                      on_hide=self.cancel_holds)
+                      on_hide=self.cancel_holds, on_key_down=self.key_down,
+                      on_key_up=self.key_up)
 
     def refresh(self):
         link = self.link
