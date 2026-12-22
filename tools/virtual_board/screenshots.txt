@@ -1,0 +1,6 @@
+# Known state for pictures: linear axes parked, spindle at speed in direct drive.
+x 12.5
+z -3.25
+start
+wait 4
+shot panel.png
