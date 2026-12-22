@@ -37,6 +37,22 @@ static void test_divisor_change_emits_nothing_without_movement(void) {
   TEST_ASSERT_EQUAL_INT32(0, d.error);
 }
 
+static void test_negative_carry_accumulates_at_one_divisor(void) {
+  deltaPositionAndError(-99, 1, 100, &d);     /* carry -99/100 */
+  TEST_ASSERT_EQUAL_INT32(0, d.scaledDelta);
+  TEST_ASSERT_EQUAL_INT32(-99, d.error);
+  deltaPositionAndError(-100, 1, 100, &d);
+  TEST_ASSERT_EQUAL_INT32(-1, d.scaledDelta);
+  TEST_ASSERT_EQUAL_INT32(0, d.error);
+}
+
+static void test_divisor_change_drops_negative_carry(void) {
+  deltaPositionAndError(-99, 1, 100, &d);
+  deltaPositionAndError(-99, 1, 1, &d);
+  TEST_ASSERT_EQUAL_INT32(0, d.scaledDelta);
+  TEST_ASSERT_EQUAL_INT32(0, d.error);
+}
+
 static void test_numerator_change_keeps_carry(void) {
   deltaPositionAndError(50, 1, 100, &d);      /* carry 50/100 */
   deltaPositionAndError(51, 50, 100, &d);     /* +50/100 = 1 step */
@@ -47,6 +63,8 @@ int main(void) {
   UNITY_BEGIN();
   RUN_TEST(test_carry_accumulates_at_one_divisor);
   RUN_TEST(test_divisor_change_emits_nothing_without_movement);
+  RUN_TEST(test_negative_carry_accumulates_at_one_divisor);
+  RUN_TEST(test_divisor_change_drops_negative_carry);
   RUN_TEST(test_numerator_change_keeps_carry);
   return UNITY_END();
 }
