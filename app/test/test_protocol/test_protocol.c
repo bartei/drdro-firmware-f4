@@ -9,6 +9,7 @@
 #include <stdint.h>
 #include "Protocol.h"
 #include "SettingsStore.h"
+#include "Spindle.h"
 #include "Settings.h"
 
 /* ---- SettingsStore stubs (real impl is HW-only; no flash here) ----------- */
@@ -17,7 +18,8 @@ int     SettingsSave(const rampsSharedData_t *s) { (void)s; return 0; }
 int     SettingsLoad(rampsSharedData_t *s)       { (void)s; return 1; }
 int     SettingsBankSet(uint8_t bank)            { (void)bank; return 0; }
 uint8_t SettingsActiveBank(void)                 { return 0; }
-void    EnterBootloader(void)                    { }   /* HW jump; stubbed for host tests */
+static int bootLevel = -1;                                /* spindle output at the jump */
+void    EnterBootloader(void) { bootLevel = SpindleOutputLevel(); }  /* HW jump; stubbed */
 
 /* ---- Scales stub (encoder filter reprogram; captured for assertions) ----- */
 static TIM_HandleTypeDef *filtHandle; static uint16_t filtValue; static int filtCalls;
@@ -36,7 +38,7 @@ static rampsSharedData_t shared;
 static UART_HandleTypeDef huart;
 
 void setUp(void)    { memset(&shared, 0, sizeof(shared)); ProtocolStart(&huart, &shared); capReset();
-                      filtHandle = NULL; filtValue = 0; filtCalls = 0; }
+                      filtHandle = NULL; filtValue = 0; filtCalls = 0; bootLevel = -1; }
 void tearDown(void) {}
 
 /* run a (mutable) command line through the parser */
@@ -350,6 +352,115 @@ static void test_settings_pick_validity_fallback(void) {
   TEST_ASSERT_TRUE(settings_valid(&out));                 /* defaults are returned, sealed */
 }
 
+/* ---- spindle run request: state machine ---------------------------------- */
+static void assertSpindle(const spindleState_t *s, bool run, bool held) {
+  TEST_ASSERT_EQUAL(run, s->run);
+  TEST_ASSERT_EQUAL(held, s->stopHeld);
+}
+static void test_spindle_step_start_stop_clear_start(void) {
+  spindleState_t s = {0};
+  TEST_ASSERT_TRUE(SpindleStep(&s, SPINDLE_EV_START));    assertSpindle(&s, true,  false);
+  TEST_ASSERT_TRUE(SpindleStep(&s, SPINDLE_EV_START));    assertSpindle(&s, true,  false);
+  TEST_ASSERT_TRUE(SpindleStep(&s, SPINDLE_EV_STOP));     assertSpindle(&s, false, true);
+  TEST_ASSERT_FALSE(SpindleStep(&s, SPINDLE_EV_START));   assertSpindle(&s, false, true);
+  TEST_ASSERT_TRUE(SpindleStep(&s, SPINDLE_EV_RELEASE));  assertSpindle(&s, false, false);
+  TEST_ASSERT_TRUE(SpindleStep(&s, 0));                   assertSpindle(&s, false, false);
+  TEST_ASSERT_TRUE(SpindleStep(&s, SPINDLE_EV_START));    assertSpindle(&s, true,  false);
+}
+static void test_spindle_step_simultaneous_events(void) {
+  spindleState_t s = {0};
+  TEST_ASSERT_FALSE(SpindleStep(&s, SPINDLE_EV_START | SPINDLE_EV_STOP));
+  assertSpindle(&s, false, true);
+  TEST_ASSERT_TRUE(SpindleStep(&s, SPINDLE_EV_RELEASE));  assertSpindle(&s, false, false);
+
+  s.run = true;                                           /* stop while running */
+  TEST_ASSERT_FALSE(SpindleStep(&s, SPINDLE_EV_START | SPINDLE_EV_STOP));
+  assertSpindle(&s, false, true);
+  TEST_ASSERT_FALSE(SpindleStep(&s, SPINDLE_EV_START | SPINDLE_EV_RELEASE));
+  assertSpindle(&s, false, false);                        /* released, start discarded */
+  s.stopHeld = true;
+  SpindleStep(&s, SPINDLE_EV_STOP | SPINDLE_EV_RELEASE);  assertSpindle(&s, false, true);
+}
+
+/* ---- spindle run request: wire contract ---------------------------------- */
+static void expectSpindle(const char *line, const char *run_, const char *held) {
+  char want[64];
+  capReset(); run(line);
+  snprintf(want, sizeof(want), "spindle.run=%s\nspindle.stop=%s\nspindle.output=mock\ncrc=", run_, held);
+  TEST_ASSERT_EQUAL_STRING_LEN(want, cap, strlen(want));
+  TEST_ASSERT_EQUAL(run_[0] == '1', SpindleOutputLevel());
+}
+static void expectError(const char *line, const char *reason) {
+  char want[64];
+  capReset(); run(line);
+  snprintf(want, sizeof(want), "error=%s\ncrc=", reason);
+  TEST_ASSERT_EQUAL_STRING_LEN(want, cap, strlen(want));
+}
+static void test_spindle_boot_off_and_restart_off(void) {
+  expectSpindle("spindle", "0", "0");
+  expectSpindle("spindle start", "1", "0");
+  ProtocolStart(&huart, &shared);                         /* reboot: RAM state is rebuilt */
+  TEST_ASSERT_FALSE(SpindleOutputLevel());
+  expectError("", "no previous command");                 /* a reconnect newline */
+  expectSpindle("spindle", "0", "0");
+}
+static void test_spindle_stop_release_start_sequence(void) {
+  expectSpindle("spindle start", "1", "0");
+  expectSpindle("spindle stop", "0", "1");
+  expectError("spindle start", "stop held");
+  expectSpindle("spindle release", "0", "0");
+  expectSpindle("spindle", "0", "0");                     /* idle: nothing queued */
+  expectSpindle("spindle release", "0", "0");
+  expectSpindle("spindle start", "1", "0");
+}
+static void test_spindle_empty_line_never_replays_start(void) {
+  run("version");
+  expectSpindle("spindle start", "1", "0");
+  expectError("", "no previous command");
+  expectSpindle("spindle stop", "0", "1");
+  expectSpindle("", "0", "1");                            /* repeating a stop is harmless */
+  expectError("spindle start", "stop held");
+  expectError("", "no previous command");                 /* a refused start isn't kept */
+  expectSpindle("spindle release", "0", "0");
+  expectError("spindle stop*00", "bad checksum");         /* leaves `release` as last */
+  expectSpindle("", "0", "0");
+}
+static void test_spindle_rejected_commands(void) {
+  static const char *bad[] = { "spindle go", "spindle 1", "spindle START",
+                               "spindle start stop", "spindle stop now" };
+  for (unsigned i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+    expectError(bad[i], "usage: spindle [start|stop|release]");
+    expectSpindle("spindle", "0", "0");
+  }
+  expectError("set spindle.run 1", "unknown variable");
+  expectError("get spindle.run", "unknown variable");
+  expectError("spindle start*00", "bad checksum");
+  expectSpindle("spindle", "0", "0");
+  expectSpindle("spindle start", "1", "0");               /* a rejected line leaves it running */
+  expectError("spindle stop now", "usage: spindle [start|stop|release]");
+  expectSpindle("spindle", "1", "0");
+}
+static void test_spindle_persistence_commands_leave_it_alone(void) {
+  const char *cmds[] = { "save", "load", "sta", "settings", "bank 1", "version" };
+  for (unsigned i = 0; i < sizeof(cmds) / sizeof(cmds[0]); i++) { run(cmds[i]); capReset(); }
+  expectSpindle("spindle", "0", "0");
+  expectSpindle("spindle start", "1", "0");
+  for (unsigned i = 0; i < sizeof(cmds) / sizeof(cmds[0]); i++) { run(cmds[i]); capReset(); }
+  expectSpindle("spindle", "1", "0");
+}
+static void test_spindle_off_before_bootloader_jump(void) {
+  /* `update` shares this jump path but writes BOOT_FLAG, an MCU address. */
+  static const char *cmds[] = { "reset\n", "rollback\n" };
+  for (unsigned i = 0; i < 2; i++) {
+    expectSpindle("spindle start", "1", "0");
+    bootLevel = -1;
+    for (const char *p = cmds[i]; *p; ++p) ProtocolFeedByte((uint8_t)*p);
+    ProtocolService();
+    TEST_ASSERT_EQUAL_INT(0, bootLevel);
+    ProtocolStart(&huart, &shared);
+  }
+}
+
 int main(void) {
   UNITY_BEGIN();
   RUN_TEST(test_version);
@@ -393,5 +504,13 @@ int main(void) {
   RUN_TEST(test_settings_forward_compat_pre_filter_image);
   RUN_TEST(test_settings_pick_newest_seq);
   RUN_TEST(test_settings_pick_validity_fallback);
+  RUN_TEST(test_spindle_step_start_stop_clear_start);
+  RUN_TEST(test_spindle_step_simultaneous_events);
+  RUN_TEST(test_spindle_boot_off_and_restart_off);
+  RUN_TEST(test_spindle_stop_release_start_sequence);
+  RUN_TEST(test_spindle_empty_line_never_replays_start);
+  RUN_TEST(test_spindle_rejected_commands);
+  RUN_TEST(test_spindle_persistence_commands_leave_it_alone);
+  RUN_TEST(test_spindle_off_before_bootloader_jump);
   return UNITY_END();
 }

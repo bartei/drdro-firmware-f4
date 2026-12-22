@@ -18,6 +18,7 @@
 #include "Protocol.h"
 #include "Bootloader.h"
 #include "SettingsStore.h"
+#include "Spindle.h"
 
 /* ---- bound UART + shared data ------------------------------------------- */
 static UART_HandleTypeDef *sUart = NULL;
@@ -217,6 +218,28 @@ static void cmdSta(int argc, char **argv) {
   }
 }
 
+/* ---- spindle run request ------------------------------------------------ */
+/* Bare `spindle` reports; start/stop/release act, then report. The state is kept
+ * out of the variable registry and the settings image on purpose. */
+static void cmdSpindle(int argc, char **argv) {
+  if (argc > 1) {
+    unsigned ev = 0;
+    if (argc == 2) {
+      if      (strcmp(argv[1], "start")   == 0) ev = SPINDLE_EV_START;
+      else if (strcmp(argv[1], "stop")    == 0) ev = SPINDLE_EV_STOP;
+      else if (strcmp(argv[1], "release") == 0) ev = SPINDLE_EV_RELEASE;
+    }
+    if (!ev) { respError("usage: spindle [start|stop|release]"); return; }
+    /* An empty line repeats the last command. A start must never be repeated:
+     * a stray newline after a reconnect would replay it. */
+    if (ev == SPINDLE_EV_START) sLast[0] = '\0';
+    if (!SpindleRequest(ev)) { respError("stop held"); return; }
+  }
+  respKV("spindle.run",    SpindleState()->run      ? "1" : "0");
+  respKV("spindle.stop",   SpindleState()->stopHeld ? "1" : "0");
+  respKV("spindle.output", SpindleOutputName());
+}
+
 /* Enter the IAP bootloader: arm the handshake word, ack, then reset (done in
  * ProtocolService once the ack has fully left the wire). See include/Bootloader.h. */
 static volatile uint8_t sResetPending = 0;
@@ -278,6 +301,7 @@ static const cmd_t kCommands[] = {
   { "settings", cmdSettings, "dump all variables" },
   { "save",     cmdSave,     "persist settings to flash (motion stopped)" },
   { "load",     cmdLoad,     "reload settings from flash" },
+  { "spindle",  cmdSpindle,  "spindle [start|stop|release] — run request; bare reports" },
   { "bank",     cmdBank,     "bank [<0|1>] — active bank: report, or select for next boot" },
   { "rollback", cmdRollback, "switch to the other bank and reboot into it" },
   { "version",  cmdVersion,  "firmware version" },
@@ -356,6 +380,7 @@ void ProtocolService(void) {
 
   if (sResetPending) {                 /* `update`/`reset`: ack is sent (blocking TX waits */
     osDelay(5);                        /* for TC); let the line settle, then hand off.     */
+    SpindleRequest(SPINDLE_EV_STOP);   /* the jump leaves GPIO levels as they are */
     EnterBootloader();                 /* JUMP to the bootloader (BOOT0-safe; no return).  */
   }                                    /* BOOT_FLAG (set by `update`) selects CLI vs boot. */
 }
@@ -386,5 +411,6 @@ void ProtocolStart(UART_HandleTypeDef *huart, rampsSharedData_t *shared) {
   sShared = shared;
   sLen = 0; sPendEOL = 0; sReadyFlag = 0; sTxActive = 0; sRxLines = 0;
   sLine[0] = '\0'; sReady[0] = '\0'; sLast[0] = '\0';
+  SpindleInit();                       /* boot: run request off */
   sTask = osThreadNew(protocolTask, NULL, &kProtoTaskAttr);
 }
