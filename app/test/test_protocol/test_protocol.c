@@ -460,6 +460,31 @@ static void test_link_monitor_leaves_motion_alone(void) {
   before.follow = shared.follow;
   TEST_ASSERT_EQUAL_MEMORY(&before, &shared, sizeof(shared));
 }
+static void test_link_empty_line_never_replays_a_change(void) {
+  send("link 0 1 1 5");
+  shared.scales[0].position = 50; poll();
+  send("");                                     /* reconnect flush, stray Enter */
+  expectReply("link.error=50"); expectReply("link.alarm=1"); expectReply("link.refpos=0");
+
+  send("  link 0 1 1 5*7F");                    /* rejected (bad checksum) */
+  send("");
+  expectReply("link.error=50"); expectReply("link.refpos=0");
+
+  send("link off");
+  FollowMonitorStart(&shared, &(followConfig_t){ 0, 1, 1, 5 }, NULL, NULL);
+  send("");                                     /* must not turn it off again */
+  expectReply("link.valid=1");
+
+  send("link 0 0 1 5");                         /* rejected values */
+  send("");
+  TEST_ASSERT_NULL(strstr(cap, "error=value"));
+  expectReply("link.valid=1");
+
+  send("link");                                 /* the read-only form repeats */
+  shared.scales[0].position = 58; poll();
+  send("");
+  expectReply("link.error=8");
+}
 static void test_link_in_settings_not_in_sta(void) {
   send("settings"); expectReply("link.valid=0"); expectReply("link.pos=0");
   send("sta"); TEST_ASSERT_NULL(strstr(cap, "link."));
@@ -623,6 +648,7 @@ int main(void) {
   RUN_TEST(test_link_off);
   RUN_TEST(test_link_rewritten_feedback_position_invalidates);
   RUN_TEST(test_link_monitor_leaves_motion_alone);
+  RUN_TEST(test_link_empty_line_never_replays_a_change);
   RUN_TEST(test_link_in_settings_not_in_sta);
   return UNITY_END();
 }

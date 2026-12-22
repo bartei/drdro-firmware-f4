@@ -247,6 +247,9 @@ static int parseBounded(const char *s, long long lo, long long hi, long long *ou
  * link <scale> <num> <den> <tol> [<refsteps> <refpos>]    validate all, then apply
  * One command carries the whole configuration so that no partial one is ever live. */
 static void cmdLink(int argc, char **argv) {
+  /* A bare newline must not re-reference or stop the monitor: after any form
+   * with arguments, "repeat" means the read-only report. */
+  if (argc > 1) strcpy(sLast, "link");
   if (argc == 2 && strcmp(argv[1], "off") == 0) {
     FollowMonitorStop(sShared);
   } else if (argc == 5 || argc == 7) {

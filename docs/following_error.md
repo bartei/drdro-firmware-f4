@@ -28,6 +28,11 @@ only to restore a known pair; they must be within 2^31 of the current values.
 The command validates everything before changing anything. Every successful
 form replies with the full report.
 
+An empty line normally repeats the last command. It never repeats a `link` change:
+after `link off` or `link <...>`, accepted or rejected, an empty line replies with
+the `link` report. A reconnect flush or stray Enter therefore cannot take a new
+reference and hide an error.
+
 ### Examples
 
 Start on scale 2, 4 counts per step, reversed, tolerance 40, with
@@ -123,9 +128,6 @@ only if the stamp did not change. The ISR is never masked.
   quantisation and stepper settling (measure it on the bench).
 - The reference is taken as truth. Referencing while the shaft is still moving
   builds the current lag into every later reading.
-- Pressing Enter on an empty line repeats the last command. Repeating a
-  `link <...>` takes a **new reference** and zeroes the error. Hosts should not
-  send empty lines after configuring.
 
 ## Bench check (stepper with its own encoder)
 
