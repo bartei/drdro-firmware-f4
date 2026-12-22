@@ -10,6 +10,7 @@
 #include "Protocol.h"
 #include "SettingsStore.h"
 #include "Settings.h"
+#include "FollowError.h"
 
 /* ---- SettingsStore stubs (real impl is HW-only; no flash here) ----------- */
 void    SettingsApply(rampsSharedData_t *s)      { (void)s; }
@@ -255,6 +256,111 @@ static void test_rollback_acks(void) {
   TEST_ASSERT_NOT_NULL(strstr(cap, "rollback=1"));
 }
 
+/* ---- following error: calculation ---------------------------------------- */
+static followError_t fe;
+static void follow(int32_t num, int32_t den, uint32_t tol, uint32_t refSteps, int32_t refPos) {
+  followConfig_t c = { .scale = 0, .num = num, .den = den, .tolerance = tol };
+  TEST_ASSERT_EQUAL_INT(0, FollowErrorStart(&fe, &c, refSteps, refPos, refSteps, refPos));
+}
+static void expectFollow(int32_t error, int alarm) {
+  TEST_ASSERT_EQUAL_UINT16(1, fe.valid);
+  TEST_ASSERT_EQUAL_INT32(error, fe.error);
+  TEST_ASSERT_EQUAL_UINT16(alarm, fe.alarm);
+}
+
+static void test_follow_nonzero_start_forward_reverse(void) {
+  follow(1, 1, 0, 50000, -1234);
+  expectFollow(0, 0);
+  FollowErrorUpdate(&fe, 50400, -834);  expectFollow(0, 0);    /* +400 / +400 */
+  FollowErrorUpdate(&fe, 49000, -2234); expectFollow(0, 0);    /* reversed past the start */
+}
+static void test_follow_signed_fraction(void) {
+  follow(-5, 2, 0, 100, 1000);                /* reversed encoder, 2.5 counts per step */
+  FollowErrorUpdate(&fe, 104, 990);  expectFollow(0, 0);
+  FollowErrorUpdate(&fe, 96, 1010);  expectFollow(0, 0);
+}
+static void test_follow_rounds_half_away_from_zero(void) {
+  follow(1, 2, 0, 100, 0);
+  FollowErrorUpdate(&fe, 101, 1);  expectFollow(0, 0);        /* +0.5 predicts +1 */
+  FollowErrorUpdate(&fe, 99, -1);  expectFollow(0, 0);        /* -0.5 predicts -1 */
+  follow(1, 3, 0, 100, 0);
+  FollowErrorUpdate(&fe, 101, 0);  expectFollow(0, 0);        /* 0.33 predicts 0 */
+  FollowErrorUpdate(&fe, 102, 1);  expectFollow(0, 0);        /* 0.67 predicts 1 */
+}
+static void test_follow_fraction_does_not_accumulate_rounding(void) {
+  follow(1, 3, 0, 0, 0);
+  for (int i = 1; i <= 3000; i++) FollowErrorUpdate(&fe, (uint32_t)i, (i + 1) / 3);
+  expectFollow(0, 0);
+}
+static void test_follow_tolerance_edge_and_recovery(void) {
+  follow(1, 1, 10, 0, 0);
+  FollowErrorUpdate(&fe, 100, 110); expectFollow(10, 0);
+  FollowErrorUpdate(&fe, 100, 111); expectFollow(11, 1);
+  FollowErrorUpdate(&fe, 100, 90);  expectFollow(-10, 0);     /* recovers: not latched */
+  FollowErrorUpdate(&fe, 100, 89);  expectFollow(-11, 1);
+  FollowErrorUpdate(&fe, 100, 100); expectFollow(0, 0);
+}
+static void test_follow_counter_wrap(void) {
+  follow(1, 1, 0, 0xFFFFFFF0U, INT32_MAX - 15);
+  FollowErrorUpdate(&fe, 0x10U, INT32_MIN + 16);  expectFollow(0, 0);   /* +32 across both */
+  FollowErrorUpdate(&fe, 0xFFFFFFF0U, INT32_MAX - 15);  expectFollow(0, 0);
+}
+static void test_follow_travel_beyond_32_bits(void) {
+  uint32_t steps = 0; uint32_t pos = 0;
+  follow(2, 1, 0, 0, 0);
+  for (int i = 0; i < 12; i++) {                               /* 6e9 steps in total */
+    steps += 500000000U; pos += 1000000000U;
+    FollowErrorUpdate(&fe, steps, (int32_t)pos);
+    expectFollow(0, 0);
+  }
+}
+static void test_follow_error_saturates(void) {
+  follow(FOLLOW_RATIO_MAX, 1, INT32_MAX, 0, 0);
+  FollowErrorUpdate(&fe, 1000000, 0);  expectFollow(INT32_MIN, 1);
+  FollowErrorUpdate(&fe, (uint32_t)-1000000, 0);  expectFollow(INT32_MAX, 1);
+}
+static void test_follow_invalid_config_changes_nothing(void) {
+  follow(3, 4, 5, 10, 20);
+  followError_t before = fe;
+  const followConfig_t bad[] = {
+    { 0, 0, 1, 1 }, { 0, 1, 0, 1 }, { 0, 1, -1, 1 },
+    { 0, FOLLOW_RATIO_MAX + 1, 1, 1 }, { 0, -FOLLOW_RATIO_MAX - 1, 1, 1 },
+    { 0, 1, FOLLOW_RATIO_MAX + 1, 1 }, { 0, 1, 1, 0x80000000U },
+  };
+  for (unsigned i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+    TEST_ASSERT_EQUAL_INT(-1, FollowErrorStart(&fe, &bad[i], 0, 0, 0, 0));
+    TEST_ASSERT_EQUAL_MEMORY(&before, &fe, sizeof(fe));
+  }
+}
+static void test_follow_explicit_reference_offset(void) {
+  followConfig_t c = { .scale = 0, .num = 1, .den = 1, .tolerance = 2 };
+  FollowErrorStart(&fe, &c, 1000, 500, 1100, 597);
+  expectFollow(-3, 1);
+}
+static void test_follow_invalidate(void) {
+  follow(1, 1, 0, 0, 0);
+  FollowErrorUpdate(&fe, 0, 7);
+  FollowErrorInvalidate(&fe);
+  FollowErrorUpdate(&fe, 0, 99);              /* ignored */
+  TEST_ASSERT_EQUAL_UINT16(0, fe.valid);
+  TEST_ASSERT_EQUAL_UINT16(0, fe.alarm);
+  TEST_ASSERT_EQUAL_INT32(0, fe.error);
+  TEST_ASSERT_EQUAL_INT32(1, fe.num);         /* config still readable */
+}
+/* A repeatable discrepancy: 4 encoder counts per step, and from step 1000 the
+ * motor stalls for 30 pulses. Tolerance 40 counts = 10 lost steps. */
+static void test_follow_simulated_lost_steps(void) {
+  int32_t shaft = 8000, alarmAt = -1;
+  follow(4, 1, 40, 200, shaft);
+  for (int step = 1; step <= 2000; step++) {
+    if (step <= 1000 || step > 1030) shaft += 4;
+    FollowErrorUpdate(&fe, 200U + (uint32_t)step, shaft);
+    if (fe.alarm && alarmAt < 0) alarmAt = step;
+  }
+  TEST_ASSERT_EQUAL_INT(1011, alarmAt);       /* the 11th lost step */
+  expectFollow(-120, 1);
+}
+
 /* ---- settings: CRC / validate / defaults / ping-pong pick (pure logic) ---- */
 static void test_settings_crc32_vector(void) {
   TEST_ASSERT_EQUAL_HEX32(0xCBF43926, settings_crc32("123456789", 9));  /* CRC-32/ISO-HDLC */
@@ -393,5 +499,17 @@ int main(void) {
   RUN_TEST(test_settings_forward_compat_pre_filter_image);
   RUN_TEST(test_settings_pick_newest_seq);
   RUN_TEST(test_settings_pick_validity_fallback);
+  RUN_TEST(test_follow_nonzero_start_forward_reverse);
+  RUN_TEST(test_follow_signed_fraction);
+  RUN_TEST(test_follow_rounds_half_away_from_zero);
+  RUN_TEST(test_follow_fraction_does_not_accumulate_rounding);
+  RUN_TEST(test_follow_tolerance_edge_and_recovery);
+  RUN_TEST(test_follow_counter_wrap);
+  RUN_TEST(test_follow_travel_beyond_32_bits);
+  RUN_TEST(test_follow_error_saturates);
+  RUN_TEST(test_follow_invalid_config_changes_nothing);
+  RUN_TEST(test_follow_explicit_reference_offset);
+  RUN_TEST(test_follow_invalidate);
+  RUN_TEST(test_follow_simulated_lost_steps);
   return UNITY_END();
 }
