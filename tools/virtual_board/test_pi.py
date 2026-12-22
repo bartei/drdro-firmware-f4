@@ -35,8 +35,10 @@ class PiGui(unittest.TestCase):
             home.mkdir()
             out = Path(os.environ.get("DRO_SHOTS", tmp)).resolve() / preset
             out.mkdir(parents=True, exist_ok=True)
-            env = dict(os.environ, HOME=str(home), PROBE_OUT=str(out))
-            env.pop("KIVY_HOME", None)
+            # test_panel configures Kivy through the environment; do not pass that on.
+            env = {key: value for key, value in os.environ.items()
+                   if not key.startswith(("KIVY_", "KCFG_")) or key == "KIVY_AUDIO"}
+            env.update(HOME=str(home), PROBE_OUT=str(out))
             script = Path(tmp) / "s.txt"
             tailstock = "t 40\n" if preset == "lathe" else ""
             script.write_text(tailstock + (HERE / "screenshots.txt").read_text()
