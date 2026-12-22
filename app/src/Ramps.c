@@ -15,14 +15,14 @@
  * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
  * SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
  */
-#include <math.h>
 #include "Ramps.h"
 #include "RatioStep.h"
 #include "Scales.h"
 #include "Protocol.h"
 #include "FollowMonitor.h"
+#include "ServoCadence.h"
 
-uint16_t servoCycles = 0;
+volatile uint16_t servoCycles = UINT16_MAX;
 uint16_t servoCyclesCounter = 0;
 
 //osThreadId_t userLedTaskHandler;
@@ -63,6 +63,17 @@ void configureOutputPin(GPIO_TypeDef *Port, uint16_t Pin) {
   HAL_GPIO_Init(Port, &GPIO_InitStruct);
 }
 
+static void updateServoCadence(rampsHandler_t *rampsData) {
+  float clock_freq = 100000000.0f / ((float) rampsData->synchroRefreshTimer->Init.Prescaler + 1) /
+                     (float) (rampsData->synchroRefreshTimer->Init.Period + 1);
+
+  if (rampsData->shared.servo.maxSpeed > 100000) {
+    rampsData->shared.servo.maxSpeed = 100000;
+  }
+
+  servoCycles = servoPeriod(clock_freq, rampsData->shared.servo.maxSpeed);
+}
+
 void RampsStart(rampsHandler_t *rampsData) {
   rampsData->shared.servo.maxSpeed = 720;
   rampsData->shared.servo.acceleration = 120;
@@ -100,8 +111,11 @@ void RampsStart(rampsHandler_t *rampsData) {
 
   // Start the line protocol (replaces Modbus): owns USART1 RX + a service task
   ProtocolStart(rampsData->commUart, &rampsData->shared);
+}
 
-  // Start synchro interrupt
+void RampsStartMotion(rampsHandler_t *rampsData) {
+  // Settings, including the maximum servo speed, have now been restored.
+  updateServoCadence(rampsData);
   HAL_TIM_Base_Start_IT(rampsData->synchroRefreshTimer);
 }
 
@@ -312,23 +326,7 @@ _Noreturn void updateSpeedTask(void *argument) {
     rampsData->shared.fastData.servoCurrent = rampsData->shared.servo.currentSteps;
     rampsData->shared.fastData.servoDesired = rampsData->shared.servo.desiredSteps;
 
-    // If maximum speed has been changed, update the motor timer accordingly
-    float clock_freq = 100000000.0f / ((float) rampsData->synchroRefreshTimer->Init.Prescaler + 1) /
-                       (float) (rampsData->synchroRefreshTimer->Init.Period + 1);
-
-    // Clamping value for max speed to the maximum allowed by the current timer refresh rate from the sync routine
-    if (rampsData->shared.servo.maxSpeed > 100000) {
-      rampsData->shared.servo.maxSpeed = 100000;
-    }
-
-    float newPeriod = floorf(clock_freq / rampsData->shared.servo.maxSpeed);
-    if (newPeriod > (float) UINT16_MAX) {
-      newPeriod = 65535;
-    }
-    if (newPeriod < 1) {
-      newPeriod = 0;
-    }
-    servoCycles = (uint16_t) newPeriod;
+    updateServoCadence(rampsData);
 
     for (int i = 0; i < SCALES_COUNT; i++) {
       /* Update scale/spindle speed value, in steps per second:

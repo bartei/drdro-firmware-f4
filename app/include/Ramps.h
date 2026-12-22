@@ -132,6 +132,7 @@ typedef struct {
 } rampsHandler_t;
 
 void RampsStart(rampsHandler_t *rampsData);
+void RampsStartMotion(rampsHandler_t *rampsData);
 
 RAM_FUNC void SynchroRefreshTimerIsr(rampsHandler_t *data);
 
