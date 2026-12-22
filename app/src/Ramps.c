@@ -21,6 +21,7 @@
 #include "Protocol.h"
 #include "FollowMonitor.h"
 #include "ServoCadence.h"
+#include "ServoLimits.h"
 
 volatile uint16_t servoCycles = UINT16_MAX;
 uint16_t servoCyclesCounter = 0;

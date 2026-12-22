@@ -20,6 +20,7 @@
 #include "SettingsStore.h"
 #include "FollowMonitor.h"
 #include "Spindle.h"
+#include "ServoLimits.h"
 
 /* ---- bound UART + shared data ------------------------------------------- */
 static UART_HandleTypeDef *sUart = NULL;
@@ -117,6 +118,7 @@ typedef struct {
   uint16_t    stride;   /* bytes between array elements */
   uint8_t     flags;    /* V_RO */
   uint32_t    umax;     /* write bound for unsigned types (0 = no bound) */
+  float       fmin, fmax; /* write bounds for VT_F32 */
 } var_entry_t;
 
 #define OFF(f) offsetof(rampsSharedData_t, f)
@@ -127,10 +129,10 @@ static const var_entry_t kVars[] = {
   { "scales.den",    OFF(scales[0].syncRatioDen),     VT_I32, 4, sizeof(input_t), V_NZ },
   { "scales.sync",   OFF(scales[0].syncEnable),       VT_U16, 4, sizeof(input_t), 0    },
   { "scales.filt",   OFF(scales[0].filterValue),      VT_U16, 4, sizeof(input_t), 0, SCALES_FILTER_MAX },
-  { "servo.max",     OFF(servo.maxSpeed),             VT_F32, 1, 0, 0    },
-  { "servo.acc",     OFF(servo.acceleration),         VT_F32, 1, 0, 0    },
-  { "servo.jog",     OFF(servo.jogSpeed),             VT_F32, 1, 0, 0    },
-  { "servo.idx",     OFF(servo.indexSpeed),           VT_F32, 1, 0, 0    },
+  { "servo.max",     OFF(servo.maxSpeed),             VT_F32, 1, 0, 0, 0, 0.0f, SERVO_SPEED_MAX },
+  { "servo.acc",     OFF(servo.acceleration),         VT_F32, 1, 0, 0, 0, SERVO_ACC_MIN, SERVO_ACC_MAX },
+  { "servo.jog",     OFF(servo.jogSpeed),             VT_F32, 1, 0, 0, 0, -SERVO_SPEED_MAX, SERVO_SPEED_MAX },
+  { "servo.idx",     OFF(servo.indexSpeed),           VT_F32, 1, 0, 0, 0, 0.0f, SERVO_SPEED_MAX },
   { "servo.mode",    OFF(fastData.servoMode),         VT_U16, 1, 0, 0    },
   { "servo.pos",     OFF(servo.currentSteps),         VT_U32, 1, 0, V_RO },
   { "servo.desired", OFF(servo.desiredSteps),         VT_U32, 1, 0, V_RO },
@@ -179,7 +181,7 @@ static int writeField(const var_entry_t *v, int idx, const char *s) {
     case VT_I32: { long  x = strtol(s, &end, 0);  if (*end || ((v->flags & V_NZ) && (int32_t)x == 0)) return -1; *(int32_t  *)p = (int32_t)x;  break; }
     case VT_U32: { unsigned long x = strtoul(s, &end, 0); if (*end || (v->umax && x > v->umax)) return -1; *(uint32_t *)p = (uint32_t)x; break; }
     case VT_U16: { unsigned long x = strtoul(s, &end, 0); if (*end || x > 0xFFFF || (v->umax && x > v->umax)) return -1; *(uint16_t *)p = (uint16_t)x; break; }
-    case VT_F32: { float x = strtof(s, &end);     if (*end) return -1; *(float    *)p = x;           break; }
+    case VT_F32: { float x = strtof(s, &end);     if (*end || !servoValueOk(&x, v->fmin, v->fmax)) return -1; *(float *)p = x; break; }
   }
   return 0;
 }

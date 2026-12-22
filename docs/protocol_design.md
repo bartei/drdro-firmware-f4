@@ -86,10 +86,10 @@ typedef struct {
 | `scales.den` | i32 | 4 | RW | `scales[N].syncRatioDen` |
 | `scales.sync` | bool | 4 | RW | `scales[N].syncEnable` |
 | `scales.filt` | u16 | 4 | RW | `scales[N].filterValue` (encoder input filter, 0–15 = TIM ICxF; write reprograms the timer live; persisted as `scale_filter[N]`, default 5) |
-| `servo.max` | f32 | 1 | RW | `servo.maxSpeed` |
-| `servo.acc` | f32 | 1 | RW | `servo.acceleration` |
-| `servo.jog` | f32 | 1 | RW | `servo.jogSpeed` |
-| `servo.idx` | f32 | 1 | RW | `servo.indexSpeed` (indexing/offset feedrate cap; 0 = use `servo.max`) |
+| `servo.max` | f32 | 1 | RW | `servo.maxSpeed` (0–100000 steps/s) |
+| `servo.acc` | f32 | 1 | RW | `servo.acceleration` (1–10000000 steps/s²) |
+| `servo.jog` | f32 | 1 | RW | `servo.jogSpeed` (±100000 steps/s; sign = direction) |
+| `servo.idx` | f32 | 1 | RW | `servo.indexSpeed` (indexing/offset feedrate cap; 0 = use `servo.max`; 0–100000) |
 | `servo.mode` | u16 | 1 | RW | `fastData.servoMode` (0=off,1=sync/index,2=jog) |
 | `servo.pos` | u32 | 1 | RO | `servo.currentSteps` (emitted step counter) |
 | `servo.desired` | u32 | 1 | RO | `servo.desiredSteps` (requested step counter, exposed by `get` and `settings`) |

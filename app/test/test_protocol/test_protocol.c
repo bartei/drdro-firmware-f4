@@ -7,6 +7,7 @@
 #include <string.h>
 #include <stdio.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include "Protocol.h"
 #include "SettingsStore.h"
 #include "Spindle.h"
@@ -18,6 +19,7 @@
 #include <float.h>
 
 int mockKernelLockDepth;
+#include "ServoLimits.h"
 
 /* ---- SettingsStore stubs (real impl is HW-only; no flash here) ----------- */
 void    SettingsApply(rampsSharedData_t *s)      { (void)s; }
@@ -208,6 +210,85 @@ static void test_error_bad_index(void) {
 static void test_error_out_of_range_u16(void) {
   run("set servo.mode 99999");
   TEST_ASSERT_NOT_NULL(strstr(cap, "error=value out of range"));
+}
+
+/* ---- servo float settings: range checks ----------------------------------- */
+/* Compare bit patterns: under -Ofast a float compare cannot be trusted with NaN. */
+static uint32_t bitsOf(float f) { uint32_t u; memcpy(&u, &f, sizeof(u)); return u; }
+
+static void expectSet(const char *name, const char *value, int ok) {
+  float *field[] = { &shared.servo.maxSpeed, &shared.servo.acceleration,
+                     &shared.servo.jogSpeed, &shared.servo.indexSpeed };
+  const char *names[] = { "servo.max", "servo.acc", "servo.jog", "servo.idx" };
+  int i = 0;
+  while (strcmp(name, names[i]) != 0) i++;
+  char line[64];
+  snprintf(line, sizeof(line), "set %s %s", name, value);
+  *field[i] = 123.0f;
+  capReset();
+  run(line);
+  if (ok) {
+    TEST_ASSERT_NULL_MESSAGE(strstr(cap, "error="), line);
+    TEST_ASSERT_EQUAL_HEX32_MESSAGE(bitsOf(strtof(value, NULL)), bitsOf(*field[i]), line);
+  } else {
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(cap, "error=value out of range"), line);
+    TEST_ASSERT_EQUAL_HEX32_MESSAGE(bitsOf(123.0f), bitsOf(*field[i]), line);
+  }
+}
+
+static void test_servo_floats_reject_unusable(void) {
+  const char *names[] = { "servo.max", "servo.acc", "servo.jog", "servo.idx" };
+  const char *bad[] = { "nan", "-nan", "inf", "-inf", "1e39", "1e30", "-1e30", "abc" };
+  for (unsigned n = 0; n < 4; n++)
+    for (unsigned b = 0; b < sizeof(bad) / sizeof(bad[0]); b++) expectSet(names[n], bad[b], 0);
+  expectSet("servo.max", "-1", 0);
+  expectSet("servo.max", "100001", 0);
+  expectSet("servo.acc", "-1", 0);
+  expectSet("servo.acc", "0", 0);
+  expectSet("servo.acc", "0.5", 0);
+  expectSet("servo.acc", "10000001", 0);
+  expectSet("servo.jog", "100001", 0);
+  expectSet("servo.jog", "-100001", 0);
+  expectSet("servo.idx", "-1", 0);
+  expectSet("servo.idx", "100001", 0);
+}
+
+static void test_servo_floats_accept_bounds(void) {
+  expectSet("servo.max", "0", 1);
+  expectSet("servo.max", "100000", 1);
+  expectSet("servo.acc", "1", 1);
+  expectSet("servo.acc", "10000000", 1);
+  expectSet("servo.jog", "-100000", 1);
+  expectSet("servo.jog", "-250.5", 1);
+  expectSet("servo.jog", "100000", 1);
+  expectSet("servo.idx", "0", 1);
+  expectSet("servo.idx", "100000", 1);
+}
+
+/* -0 would make updateSpeedTask compute clock / -0 = -inf, hence a zero step divider. */
+static void test_servo_negative_zero_stored_positive(void) {
+  run("set servo.max -0");
+  TEST_ASSERT_EQUAL_HEX32(0, bitsOf(shared.servo.maxSpeed));
+}
+
+static void test_stored_servo_settings_sanitized(void) {
+  servo_t s = {0};
+  s.maxSpeed = strtof("nan", NULL);
+  s.acceleration = 0.0f;
+  s.jogSpeed = strtof("-inf", NULL);
+  s.indexSpeed = -5.0f;
+  servoSettingsSanitize(&s);
+  TEST_ASSERT_EQUAL_FLOAT(720.0f, s.maxSpeed);
+  TEST_ASSERT_EQUAL_FLOAT(120.0f, s.acceleration);
+  TEST_ASSERT_EQUAL_HEX32(0, bitsOf(s.jogSpeed));
+  TEST_ASSERT_EQUAL_HEX32(0, bitsOf(s.indexSpeed));
+
+  s.maxSpeed = 5000.0f; s.acceleration = 800.0f; s.jogSpeed = -300.0f; s.indexSpeed = 200.0f;
+  servoSettingsSanitize(&s);
+  TEST_ASSERT_EQUAL_FLOAT(5000.0f, s.maxSpeed);
+  TEST_ASSERT_EQUAL_FLOAT(800.0f, s.acceleration);
+  TEST_ASSERT_EQUAL_FLOAT(-300.0f, s.jogSpeed);
+  TEST_ASSERT_EQUAL_FLOAT(200.0f, s.indexSpeed);
 }
 
 /* ---- encoder input filter (scales.filt) ----------------------------------- */
@@ -834,6 +915,10 @@ int main(void) {
   RUN_TEST(test_error_readonly);
   RUN_TEST(test_error_bad_index);
   RUN_TEST(test_error_out_of_range_u16);
+  RUN_TEST(test_servo_floats_reject_unusable);
+  RUN_TEST(test_servo_floats_accept_bounds);
+  RUN_TEST(test_servo_negative_zero_stored_positive);
+  RUN_TEST(test_stored_servo_settings_sanitized);
   RUN_TEST(test_set_filter_applies_live);
   RUN_TEST(test_filter_out_of_range_rejected);
   RUN_TEST(test_filter_get_grouped);

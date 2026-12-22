@@ -12,6 +12,7 @@
 #include "Settings.h"     /* shared layout */
 #include "Bootloader.h"
 #include "Scales.h"       /* SCALES_COUNT */
+#include "ServoLimits.h"
 
 static void shared_to_settings(const rampsSharedData_t *sh, settings_t *s) {
   for (int i = 0; i < SCALES_COUNT; i++) {
@@ -40,6 +41,7 @@ static void settings_to_shared(const settings_t *s, rampsSharedData_t *sh) {
   sh->servo.acceleration = s->servo_acc;
   sh->servo.jogSpeed     = s->servo_jog;
   sh->servo.indexSpeed   = s->servo_index;
+  servoSettingsSanitize(&sh->servo);   /* older firmware saved values unchecked */
   sh->fastData.servoMode = s->servo_mode;
 }
 
