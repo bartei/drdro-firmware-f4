@@ -99,6 +99,7 @@ static void cmdHelp(int argc, char **argv) {
 /* ---- variable registry (array-aware) ------------------------------------ */
 typedef enum { VT_I32, VT_U32, VT_F32, VT_U16 } var_type_t;
 #define V_RO 1
+#define V_NZ 2 /* zero is rejected (the step ISR divides by it) */
 typedef struct {
   const char *name;
   size_t      offset;   /* byte offset of element [0] within rampsSharedData_t */
@@ -114,7 +115,7 @@ static const var_entry_t kVars[] = {
   { "scales.pos",    OFF(scales[0].position),         VT_I32, 4, sizeof(input_t), 0    },
   { "scales.speed",  OFF(scales[0].speed),            VT_I32, 4, sizeof(input_t), V_RO },
   { "scales.num",    OFF(scales[0].syncRatioNum),     VT_I32, 4, sizeof(input_t), 0    },
-  { "scales.den",    OFF(scales[0].syncRatioDen),     VT_I32, 4, sizeof(input_t), 0    },
+  { "scales.den",    OFF(scales[0].syncRatioDen),     VT_I32, 4, sizeof(input_t), V_NZ },
   { "scales.sync",   OFF(scales[0].syncEnable),       VT_U16, 4, sizeof(input_t), 0    },
   { "scales.filt",   OFF(scales[0].filterValue),      VT_U16, 4, sizeof(input_t), 0, SCALES_FILTER_MAX },
   { "servo.max",     OFF(servo.maxSpeed),             VT_F32, 1, 0, 0    },
@@ -153,7 +154,7 @@ static int writeField(const var_entry_t *v, int idx, const char *s) {
   void *p = fieldPtr(v, idx);
   char *end = NULL;
   switch (v->type) {
-    case VT_I32: { long  x = strtol(s, &end, 0);  if (*end) return -1; *(int32_t  *)p = (int32_t)x;  break; }
+    case VT_I32: { long  x = strtol(s, &end, 0);  if (*end || ((v->flags & V_NZ) && (int32_t)x == 0)) return -1; *(int32_t  *)p = (int32_t)x;  break; }
     case VT_U32: { unsigned long x = strtoul(s, &end, 0); if (*end || (v->umax && x > v->umax)) return -1; *(uint32_t *)p = (uint32_t)x; break; }
     case VT_U16: { unsigned long x = strtoul(s, &end, 0); if (*end || x > 0xFFFF || (v->umax && x > v->umax)) return -1; *(uint16_t *)p = (uint16_t)x; break; }
     case VT_F32: { float x = strtof(s, &end);     if (*end) return -1; *(float    *)p = x;           break; }
