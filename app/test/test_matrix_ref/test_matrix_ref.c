@@ -65,13 +65,15 @@ static void test_matrix_matches_hand_vectors(void) {
   }
 }
 
-/* A disabled cell adds nothing, although it holds 5/1. */
+/* A disabled cell adds nothing, although it holds 5/1, and keeps its carry.
+ * Any update of a /1 cell leaves remainder 0, so preload a 3 that must survive. */
 static void test_disabled_cell_contributes_nothing(void) {
-  mref_carry_t carry = {0};
+  mref_carry_t carry = { .rem = { [OUT_Z] = { [IN_B] = 3 } } };
   int32_t delta[MREF_INPUTS] = { 0, 7 }, steps[MREF_OUTPUTS];
   mref_step(&kMatrix, &carry, delta, steps);
   TEST_ASSERT_EQUAL_INT32(0, steps[OUT_Z]);     /* B feeds only the disabled Z cell */
   TEST_ASSERT_EQUAL_INT32(-2, steps[OUT_X]);    /* 7*-2 = -14 -> -2 r -4 */
+  TEST_ASSERT_EQUAL_INT32(3, (int32_t)carry.rem[OUT_Z][IN_B]);
 }
 
 /* Per-cell carry rounds each contribution before summing: two half steps make 0,
