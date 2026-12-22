@@ -35,6 +35,7 @@ void setScaleFilter(TIM_HandleTypeDef *t, uint16_t f) { (void)t; (void)f; }
 uint32_t HAL_GetTick(void) { return 0; }
 void MockUartCapture(const uint8_t *d, uint16_t n)  { (void)d; (void)n; }
 
+int mockKernelLockDepth;
 void setUp(void)    {}
 void tearDown(void) {}
 

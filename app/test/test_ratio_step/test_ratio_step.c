@@ -21,6 +21,7 @@ uint32_t HAL_GetTick(void) { return 0; }
 void MockUartCapture(const uint8_t *d, uint16_t n) { (void)d; (void)n; }
 
 static deltaPosError_t d;
+int mockKernelLockDepth;
 void setUp(void)    { memset(&d, 0, sizeof(d)); }
 void tearDown(void) {}
 
