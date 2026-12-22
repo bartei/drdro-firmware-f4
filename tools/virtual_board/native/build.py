@@ -62,6 +62,9 @@ def build(firmware: Path, output: Path, version: str | None) -> None:
         has_spindle = all(path.is_file() for path in spindle_sources)
         follow_sources = [src / "FollowError.c", src / "FollowMonitor.c"]
         has_follow = all(path.is_file() for path in follow_sources)
+        has_row = (include / "RowControl.h").is_file()
+        # Before the servo-cycles fix, RampsStart() itself started TIM9.
+        has_start_motion = "RampsStartMotion" in (include / "Ramps.h").read_text()
         sources = [HERE / "adapter.c", generated / "SettingsStore.c"]
         if has_spindle:
             sources.extend(spindle_sources)
@@ -72,14 +75,16 @@ def build(firmware: Path, output: Path, version: str | None) -> None:
         command = [
             *shlex.split(os.environ.get("CC", "cc")),
             "-std=gnu11", "-O2", "-Wall", "-Wextra", "-Wno-missing-field-initializers",
-            "-fPIC", "-shared", "-fno-strict-aliasing",
+            "-fPIC", "-shared", "-fno-strict-aliasing", "-fwrapv",  # int32 wraps, as on ARM
             "-Wl,--no-undefined", "-include", str(HERE / "host_hal.h"),
             f'-DFW_VERSION="{version}"',
             f"-DSIM_HAS_SPINDLE={int(has_spindle)}",
             f"-DSIM_HAS_FOLLOW={int(has_follow)}",
+            f"-DSIM_HAS_ROW={int(has_row)}",
+            f"-DSIM_HAS_START_MOTION={int(has_start_motion)}",
             *[f"-I{path}" for path in (HERE, generated, mocks, include, shared, src)],
             *map(str, sources),
-            "-o", str(output),
+            "-o", str(output), "-lm",
         ]
         subprocess.run(command, check=True)
 

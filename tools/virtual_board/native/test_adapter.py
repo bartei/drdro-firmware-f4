@@ -16,6 +16,7 @@ class NativeAdapterTests(unittest.TestCase):
     live_sync: bool
     spindle: bool
     follow: bool
+    row: bool
 
     @classmethod
     def setUpClass(cls):
@@ -139,6 +140,29 @@ class NativeAdapterTests(unittest.TestCase):
         self.response(b"link 2 1 1 10\r")
         self.assertEqual(self.response(b"link off\r")["link.valid"], "0")
 
+    def test_row(self):
+        if not self.row:
+            self.assertEqual(self.response(b"row\r")["error"], "unknown command")
+            return
+        self.assertEqual(self.response(b"row stage 1/3 off off off\r")["row.staged"], "1")
+        self.assertEqual(self.response(b"row engage 1\r")["row.sync"], "1,0,0,0")
+        self.assertEqual(self.response(b"get servo.mode\r")["servo.mode"], "1")
+        self.assertEqual(self.response(b"load\r")["error"], "row engaged")
+        self.assertEqual(self.response(b"set servo.mode 0\r"), {})
+        self.assertEqual(self.response(b"row\r")["row.active"], "0")
+        self.assertEqual(self.response(b"get servo.mode\r")["servo.mode"], "0")
+
+        # Sync saved on by a legacy client loads and boots off.
+        self.response(b"set scales.sync 1 1\r")
+        self.response(b"save\r")
+        self.assertEqual(self.response(b"load\r")["load"], "ok")
+        self.assertEqual(self.response(b"get scales.sync\r")["scales.sync"], "0,0,0,0")
+        self.response(b"set scales.sync 1 1\r")
+        self.response(b"save\r")
+        self.response(b"reset\r")
+        self.assertEqual(self.response(b"get scales.sync\r")["scales.sync"], "0,0,0,0")
+        self.assertEqual(self.response(b"row engage 1\r")["error"], "stale stage")
+
     def test_spindle(self):
         self.assertEqual(self.board.sim_spindle(), 0 if self.spindle else -1)
         if not self.spindle:
@@ -173,9 +197,11 @@ if __name__ == "__main__":
     parser.add_argument("--live-sync", action="store_true", help="expect v1.9 sync and desired fields")
     parser.add_argument("--spindle", action="store_true", help="expect spindle command support")
     parser.add_argument("--follow", action="store_true", help="expect advisory following error")
+    parser.add_argument("--row", action="store_true", help="expect the row command")
     args, remaining = parser.parse_known_args()
     NativeAdapterTests.firmware = args.firmware
     NativeAdapterTests.live_sync = args.live_sync
     NativeAdapterTests.spindle = args.spindle
     NativeAdapterTests.follow = args.follow
+    NativeAdapterTests.row = args.row
     unittest.main(argv=[__file__, *remaining])
