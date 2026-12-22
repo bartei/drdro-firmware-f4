@@ -10,6 +10,8 @@
 #include "Protocol.h"
 #include "SettingsStore.h"
 #include "Settings.h"
+#include "ServoCadence.h"
+#include <float.h>
 
 /* ---- SettingsStore stubs (real impl is HW-only; no flash here) ----------- */
 void    SettingsApply(rampsSharedData_t *s)      { (void)s; }
@@ -77,6 +79,18 @@ static void test_get_float_scalar(void) {
 static void test_set_float_scalar(void) {
   run("set servo.max 1000");
   TEST_ASSERT_EQUAL_FLOAT(1000.0f, shared.servo.maxSpeed);
+}
+
+static void test_servo_period_limits(void) {
+  const float clock = 100000;
+  TEST_ASSERT_EQUAL_UINT16(138, servoPeriod(clock, 720));
+  TEST_ASSERT_EQUAL_UINT16(100, servoPeriod(clock, 1000));
+  TEST_ASSERT_EQUAL_UINT16(1, servoPeriod(clock, clock));
+  TEST_ASSERT_EQUAL_UINT16(1, servoPeriod(clock, FLT_MAX));
+  TEST_ASSERT_EQUAL_UINT16(UINT16_MAX, servoPeriod(clock, 1));
+  TEST_ASSERT_EQUAL_UINT16(UINT16_MAX, servoPeriod(clock, FLT_MIN));
+  TEST_ASSERT_EQUAL_UINT16(UINT16_MAX, servoPeriod(clock, 0));
+  TEST_ASSERT_EQUAL_UINT16(UINT16_MAX, servoPeriod(clock, -1));
 }
 
 static void test_set_get_index_speed(void) {
@@ -357,6 +371,7 @@ int main(void) {
   RUN_TEST(test_framing_ends_with_blank_line);
   RUN_TEST(test_get_float_scalar);
   RUN_TEST(test_set_float_scalar);
+  RUN_TEST(test_servo_period_limits);
   RUN_TEST(test_set_get_index_speed);
   RUN_TEST(test_set_array_element);
   RUN_TEST(test_get_array_grouped);
