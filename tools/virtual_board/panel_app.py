@@ -296,9 +296,9 @@ class PanelApp(App):
         requested = spindle.setting / spindle.reduction if spindle.backgear else spindle.setting
         if spindle.reverse:
             requested = -requested
-        run = "running" if spindle.running else "off"
+        run = "on" if spindle.running else "off"
         self.spindle_text.text = (f"requested {requested:+.0f} RPM   actual {spindle.rpm:+.0f} RPM"
-                                  f"   {spindle.state.upper()}  (switch {run})")
+                                  f"   {spindle.state.upper()}  ({'firmware' if link.follow else 'switch'} {run})")
         if not link.fw.has_spindle:
             source = "firmware has no spindle request; local switch"
         else:

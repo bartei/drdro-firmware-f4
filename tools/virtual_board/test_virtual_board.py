@@ -229,6 +229,14 @@ class Board(unittest.IsolatedAsyncioTestCase):
         link.tick()
         self.assertFalse(link.machine.spindle.running)
 
+    async def test_history_folds_repeats(self):
+        link = await self.serve()
+        client = await self.connect()
+        for text in ("version", "spindle", "spindle", "spindle"):
+            await client.command(text)
+        self.assertRegex(link.log[0], r"spindle  \(x3\)$")
+        self.assertRegex(link.log[1], r"version$")
+
     async def test_no_spindle(self):
         link = await self.serve(spindle=False)
         link.switch_spindle(True)

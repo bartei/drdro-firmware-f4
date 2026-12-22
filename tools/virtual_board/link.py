@@ -62,6 +62,7 @@ class Link:
         self.updating = False    # firmware left for the bootloader; needs a reset
         self.last_poll = None
         self.log = deque(maxlen=50)
+        self.last_event, self.repeats = None, 0
         self.polls = 0
         self.writes = 0
         self.partial = bytearray()
@@ -116,9 +117,16 @@ class Link:
 
     def event(self, text):
         line = time.strftime("%H:%M:%S  ") + text
-        self.log.appendleft(line)
         if self.trace:
             print(line, flush=True)
+        # Fold repeats, so a status poll cannot push real commands out of the history.
+        if text == self.last_event:
+            self.repeats += 1
+            line += f"  (x{self.repeats})"
+            self.log[0] = line
+        else:
+            self.last_event, self.repeats = text, 1
+            self.log.appendleft(line)
 
     def receive(self, data):
         self.tick()
