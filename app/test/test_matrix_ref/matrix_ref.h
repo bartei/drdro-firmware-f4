@@ -8,8 +8,18 @@
  * toward zero, so the remainder takes the sign of the dividend. This records
  * today's behaviour; it does not settle the v1.10 rounding rule.
  *
+ * A disabled cell is skipped: it adds no steps and its carry is not touched.
+ *
+ * The firmware differs today. SynchroRefreshTimerIsr() calls
+ * deltaPositionAndError() for every scale on every tick and tests syncEnable
+ * only when adding the result to servo.desiredSteps. A disabled scale therefore
+ * consumes its input, discards the whole steps and still advances its carry.
+ * Enabling it releases none of the discarded steps, but the leftover carry can
+ * move the output by up to one step after enabling.
+ *
  * Not modelled: changing a ratio, or enabling or disabling a cell, mid-run.
- * What happens to the carry then is undecided. Cells are fixed for a whole run.
+ * What should happen to the carry then is undecided. Cells are fixed for a
+ * whole run.
  */
 #ifndef MATRIX_REF_H
 #define MATRIX_REF_H
