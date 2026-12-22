@@ -94,6 +94,7 @@ typedef struct {
 | `servo.tgt` | i32 | 1 | RW | `servo.stepsToGo` (write = start indexed move) |
 | `diag.cycles` | u32 | 1 | RO | `fastData.cycles` |
 | `diag.interval` | u32 | 1 | RO | `fastData.executionInterval` |
+| `link.*` | mixed | 1 | RO | following-error monitor; configured with the `link` command (`following_error.md`) |
 
 `sta` = `scales.pos` + `scales.speed` + `servo.pos` + `servo.speed` + `servo.tgt` +
 `servo.mode` (same keys/source as `get`). The servo fields let the host poll loop detect

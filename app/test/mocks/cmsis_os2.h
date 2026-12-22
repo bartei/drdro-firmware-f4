@@ -34,4 +34,9 @@ static inline uint32_t osThreadFlagsWait(uint32_t f, uint32_t o, uint32_t t) { (
 static inline uint32_t osThreadFlagsSet(osThreadId_t id, uint32_t f)         { (void)id; (void)f; return 0; }
 static inline uint32_t osDelay(uint32_t ticks)                                { (void)ticks; return 0; }
 
+/* Scheduler lock: no-op; the depth lets a test check that locks are balanced. */
+extern int mockKernelLockDepth;
+static inline int32_t osKernelLock(void)               { return mockKernelLockDepth++; }
+static inline int32_t osKernelRestoreLock(int32_t lock) { mockKernelLockDepth = lock; return lock; }
+
 #endif /* MOCK_CMSIS_OS2_H */

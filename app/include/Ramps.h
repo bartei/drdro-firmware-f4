@@ -24,6 +24,7 @@
 #include "cmsis_os2.h"
 #include "Scales.h"
 #include "BlinkCode.h"
+#include "FollowError.h"
 
 /* USR_LED diagnostic code rendered by userLedTask (BlinkCode.h). Default BLINK_APP. */
 extern volatile uint8_t gBlinkCode;
@@ -112,6 +113,7 @@ typedef struct {
   servo_t servo;
   input_t scales[SCALES_COUNT];
   fastData_t fastData;
+  followError_t follow;  /* advisory following-error monitor; volatile, boots off */
 } rampsSharedData_t;
 
 typedef struct {

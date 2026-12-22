@@ -10,6 +10,10 @@
 #include "Protocol.h"
 #include "SettingsStore.h"
 #include "Settings.h"
+#include "FollowError.h"
+#include "FollowMonitor.h"
+
+int mockKernelLockDepth;
 
 /* ---- SettingsStore stubs (real impl is HW-only; no flash here) ----------- */
 void    SettingsApply(rampsSharedData_t *s)      { (void)s; }
@@ -24,7 +28,7 @@ static TIM_HandleTypeDef *filtHandle; static uint16_t filtValue; static int filt
 void setScaleFilter(TIM_HandleTypeDef *t, uint16_t f) { filtHandle = t; filtValue = f; filtCalls++; }
 
 /* ---- TX capture (called by the mock HAL_UART_Transmit) ------------------- */
-static char   cap[1024];
+static char   cap[2048];
 static size_t capLen;
 void MockUartCapture(const uint8_t *d, uint16_t n) {
   if (capLen + n < sizeof(cap)) { memcpy(cap + capLen, d, n); capLen += n; cap[capLen] = 0; }
@@ -265,6 +269,237 @@ static void test_rollback_acks(void) {
   TEST_ASSERT_NOT_NULL(strstr(cap, "rollback=1"));
 }
 
+/* ---- following error: calculation ---------------------------------------- */
+static followError_t fe;
+static void follow(int32_t num, int32_t den, uint32_t tol, uint32_t refSteps, int32_t refPos) {
+  followConfig_t c = { .scale = 0, .num = num, .den = den, .tolerance = tol };
+  TEST_ASSERT_EQUAL_INT(0, FollowErrorStart(&fe, &c, refSteps, refPos, refSteps, refPos));
+}
+static void expectFollow(int32_t error, int alarm) {
+  TEST_ASSERT_EQUAL_UINT16(1, fe.valid);
+  TEST_ASSERT_EQUAL_INT32(error, fe.error);
+  TEST_ASSERT_EQUAL_UINT16(alarm, fe.alarm);
+}
+
+static void test_follow_nonzero_start_forward_reverse(void) {
+  follow(1, 1, 0, 50000, -1234);
+  expectFollow(0, 0);
+  FollowErrorUpdate(&fe, 50400, -834);  expectFollow(0, 0);    /* +400 / +400 */
+  FollowErrorUpdate(&fe, 49000, -2234); expectFollow(0, 0);    /* reversed past the start */
+}
+static void test_follow_signed_fraction(void) {
+  follow(-5, 2, 0, 100, 1000);                /* reversed encoder, 2.5 counts per step */
+  FollowErrorUpdate(&fe, 104, 990);  expectFollow(0, 0);
+  FollowErrorUpdate(&fe, 96, 1010);  expectFollow(0, 0);
+}
+static void test_follow_rounds_half_away_from_zero(void) {
+  follow(1, 2, 0, 100, 0);
+  FollowErrorUpdate(&fe, 101, 1);  expectFollow(0, 0);        /* +0.5 predicts +1 */
+  FollowErrorUpdate(&fe, 99, -1);  expectFollow(0, 0);        /* -0.5 predicts -1 */
+  follow(1, 3, 0, 100, 0);
+  FollowErrorUpdate(&fe, 101, 0);  expectFollow(0, 0);        /* 0.33 predicts 0 */
+  FollowErrorUpdate(&fe, 102, 1);  expectFollow(0, 0);        /* 0.67 predicts 1 */
+}
+static void test_follow_fraction_does_not_accumulate_rounding(void) {
+  follow(1, 3, 0, 0, 0);
+  for (int i = 1; i <= 3000; i++) FollowErrorUpdate(&fe, (uint32_t)i, (i + 1) / 3);
+  expectFollow(0, 0);
+}
+static void test_follow_tolerance_edge_and_recovery(void) {
+  follow(1, 1, 10, 0, 0);
+  FollowErrorUpdate(&fe, 100, 110); expectFollow(10, 0);
+  FollowErrorUpdate(&fe, 100, 111); expectFollow(11, 1);
+  FollowErrorUpdate(&fe, 100, 90);  expectFollow(-10, 0);     /* recovers: not latched */
+  FollowErrorUpdate(&fe, 100, 89);  expectFollow(-11, 1);
+  FollowErrorUpdate(&fe, 100, 100); expectFollow(0, 0);
+}
+static void test_follow_counter_wrap(void) {
+  follow(1, 1, 0, 0xFFFFFFF0U, INT32_MAX - 15);
+  FollowErrorUpdate(&fe, 0x10U, INT32_MIN + 16);  expectFollow(0, 0);   /* +32 across both */
+  FollowErrorUpdate(&fe, 0xFFFFFFF0U, INT32_MAX - 15);  expectFollow(0, 0);
+}
+static void test_follow_travel_beyond_32_bits(void) {
+  uint32_t steps = 0; uint32_t pos = 0;
+  follow(2, 1, 0, 0, 0);
+  for (int i = 0; i < 12; i++) {                               /* 6e9 steps in total */
+    steps += 500000000U; pos += 1000000000U;
+    FollowErrorUpdate(&fe, steps, (int32_t)pos);
+    expectFollow(0, 0);
+  }
+}
+static void test_follow_error_saturates(void) {
+  follow(FOLLOW_RATIO_MAX, 1, INT32_MAX, 0, 0);
+  FollowErrorUpdate(&fe, 1000000, 0);  expectFollow(INT32_MIN, 1);
+  FollowErrorUpdate(&fe, (uint32_t)-1000000, 0);  expectFollow(INT32_MAX, 1);
+}
+static void test_follow_invalid_config_changes_nothing(void) {
+  follow(3, 4, 5, 10, 20);
+  followError_t before = fe;
+  const followConfig_t bad[] = {
+    { 0, 0, 1, 1 }, { 0, 1, 0, 1 }, { 0, 1, -1, 1 },
+    { 0, FOLLOW_RATIO_MAX + 1, 1, 1 }, { 0, -FOLLOW_RATIO_MAX - 1, 1, 1 },
+    { 0, 1, FOLLOW_RATIO_MAX + 1, 1 }, { 0, 1, 1, 0x80000000U },
+  };
+  for (unsigned i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+    TEST_ASSERT_EQUAL_INT(-1, FollowErrorStart(&fe, &bad[i], 0, 0, 0, 0));
+    TEST_ASSERT_EQUAL_MEMORY(&before, &fe, sizeof(fe));
+  }
+}
+static void test_follow_explicit_reference_offset(void) {
+  followConfig_t c = { .scale = 0, .num = 1, .den = 1, .tolerance = 2 };
+  FollowErrorStart(&fe, &c, 1000, 500, 1100, 597);
+  expectFollow(-3, 1);
+}
+static void test_follow_invalidate(void) {
+  follow(1, 1, 0, 0, 0);
+  FollowErrorUpdate(&fe, 0, 7);
+  FollowErrorInvalidate(&fe);
+  FollowErrorUpdate(&fe, 0, 99);              /* ignored */
+  TEST_ASSERT_EQUAL_UINT16(0, fe.valid);
+  TEST_ASSERT_EQUAL_UINT16(0, fe.alarm);
+  TEST_ASSERT_EQUAL_INT32(0, fe.error);
+  TEST_ASSERT_EQUAL_INT32(1, fe.num);         /* config still readable */
+}
+/* A repeatable discrepancy: 4 encoder counts per step, and from step 1000 the
+ * motor stalls for 30 pulses. Tolerance 40 counts = 10 lost steps. */
+static void test_follow_simulated_lost_steps(void) {
+  int32_t shaft = 8000, alarmAt = -1;
+  follow(4, 1, 40, 200, shaft);
+  for (int step = 1; step <= 2000; step++) {
+    if (step <= 1000 || step > 1030) shaft += 4;
+    FollowErrorUpdate(&fe, 200U + (uint32_t)step, shaft);
+    if (fe.alarm && alarmAt < 0) alarmAt = step;
+  }
+  TEST_ASSERT_EQUAL_INT(1011, alarmAt);       /* the 11th lost step */
+  expectFollow(-120, 1);
+}
+
+/* ---- following error: protocol + sampling -------------------------------- */
+static void expectReply(const char *line) {
+  char want[64]; snprintf(want, sizeof(want), "%s\n", line);
+  TEST_ASSERT_NOT_NULL_MESSAGE(strstr(cap, want), line);
+}
+static void send(const char *line) { capReset(); run(line); }
+static void poll(void) { FollowMonitorPoll(&shared); TEST_ASSERT_EQUAL_INT(0, mockKernelLockDepth); }
+
+static void test_link_boots_off(void) {
+  shared.scales[0].position = 999; poll();
+  send("link");
+  expectReply("link.valid=0"); expectReply("link.alarm=0"); expectReply("link.error=0");
+}
+static void test_link_start_captures_reference(void) {
+  shared.servo.currentSteps = 700; shared.scales[2].position = -300;
+  send("link 2 -4 1 8");
+  TEST_ASSERT_NULL(strstr(cap, "error=v"));
+  expectReply("link.valid=1"); expectReply("link.error=0"); expectReply("link.scale=2");
+  expectReply("link.num=-4"); expectReply("link.den=1"); expectReply("link.tol=8");
+  expectReply("link.refsteps=700"); expectReply("link.refpos=-300");
+  TEST_ASSERT_EQUAL_INT(0, mockKernelLockDepth);
+  shared.servo.currentSteps = 710; shared.scales[2].position = -349;
+  poll();
+  send("get link.error"); expectReply("link.error=-9");
+  send("get link.alarm"); expectReply("link.alarm=1");
+}
+static void test_link_explicit_reference(void) {
+  shared.servo.currentSteps = 110; shared.scales[1].position = 60;
+  send("link 1 1 1 2 100 45");
+  expectReply("link.error=5"); expectReply("link.alarm=1");
+  expectReply("link.refsteps=100"); expectReply("link.refpos=45");
+  expectReply("link.steps=110"); expectReply("link.pos=60");
+}
+static void test_link_uses_emitted_not_requested_steps(void) {
+  send("link 0 1 1 0");
+  shared.servo.desiredSteps = 100000;           /* requested far ahead of pulses */
+  poll();
+  send("link"); expectReply("link.error=0"); expectReply("link.alarm=0");
+  shared.servo.currentSteps = 3; shared.scales[0].position = 3;
+  poll();
+  send("link"); expectReply("link.error=0"); expectReply("link.steps=3");
+}
+static void test_link_rejects_without_changing_active(void) {
+  send("link 1 3 4 25");
+  followError_t before = shared.follow;
+  const char *bad[] = {
+    "link 4 1 1 1", "link -1 1 1 1", "link 0 0 1 1", "link 0 1 0 1", "link 0 1 -1 1",
+    "link 0 1000001 1 1", "link 0 1 1000001 1", "link 0 1 1 -1", "link 0 1 1 2147483648",
+    "link 0 1x 1 1", "link 0 99999999999999999999 1 1", "link 0 1 1 1 -1 0",
+    "link 0 1 1 1 0 2147483648",
+  };
+  for (unsigned i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+    send(bad[i]);
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(cap, "error=value out of range"), bad[i]);
+    TEST_ASSERT_EQUAL_MEMORY_MESSAGE(&before, &shared.follow, sizeof(before), bad[i]);
+  }
+  const char *usage[] = { "link 0", "link 0 1 1", "link 0 1 1 1 5", "link 0 1 1 1 5 5 5", "link on" };
+  for (unsigned i = 0; i < sizeof(usage) / sizeof(usage[0]); i++) {
+    send(usage[i]);
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(cap, "error=usage: link"), usage[i]);
+    TEST_ASSERT_EQUAL_MEMORY_MESSAGE(&before, &shared.follow, sizeof(before), usage[i]);
+  }
+  send("set link.tol 1"); expectReply("error=read-only");
+  send("set link.num 1"); expectReply("error=read-only");
+}
+static void test_link_off(void) {
+  send("link 1 3 4 25");
+  send("link off");
+  expectReply("link.valid=0"); expectReply("link.num=0"); expectReply("link.tol=0");
+}
+static void test_link_rewritten_feedback_position_invalidates(void) {
+  send("link 1 1 1 0");
+  shared.scales[1].position = 9; poll();
+  send("set scales.pos 0 0");                   /* another scale: reference stands */
+  send("link"); expectReply("link.valid=1"); expectReply("link.error=9");
+  send("set scales.pos 1 junk");                /* rejected write: reference stands */
+  send("link"); expectReply("link.valid=1");
+  send("set scales.pos 1 0");
+  poll();
+  send("link");
+  expectReply("link.valid=0"); expectReply("link.alarm=0"); expectReply("link.error=0");
+  expectReply("link.scale=1");
+  send("link 1 1 1 0");                         /* a new start recovers */
+  expectReply("link.valid=1"); expectReply("link.error=0");
+}
+static void test_link_monitor_leaves_motion_alone(void) {
+  send("link 0 1 1 0");
+  shared.fastData.servoMode = 1; shared.servo.desiredSteps = 40; shared.servo.stepsToGo = 5;
+  shared.servo.currentSpeed = 12.0f; shared.scales[0].syncEnable = 1;
+  shared.scales[0].position = 500;              /* large discrepancy */
+  rampsSharedData_t before = shared;
+  poll();
+  TEST_ASSERT_EQUAL_UINT16(1, shared.follow.alarm);
+  before.follow = shared.follow;
+  TEST_ASSERT_EQUAL_MEMORY(&before, &shared, sizeof(shared));
+}
+static void test_link_empty_line_never_replays_a_change(void) {
+  send("link 0 1 1 5");
+  shared.scales[0].position = 50; poll();
+  send("");                                     /* reconnect flush, stray Enter */
+  expectReply("link.error=50"); expectReply("link.alarm=1"); expectReply("link.refpos=0");
+
+  send("  link 0 1 1 5*7F");                    /* rejected (bad checksum) */
+  send("");
+  expectReply("link.error=50"); expectReply("link.refpos=0");
+
+  send("link off");
+  FollowMonitorStart(&shared, &(followConfig_t){ 0, 1, 1, 5 }, NULL, NULL);
+  send("");                                     /* must not turn it off again */
+  expectReply("link.valid=1");
+
+  send("link 0 0 1 5");                         /* rejected values */
+  send("");
+  TEST_ASSERT_NULL(strstr(cap, "error=value"));
+  expectReply("link.valid=1");
+
+  send("link");                                 /* the read-only form repeats */
+  shared.scales[0].position = 58; poll();
+  send("");
+  expectReply("link.error=8");
+}
+static void test_link_in_settings_not_in_sta(void) {
+  send("settings"); expectReply("link.valid=0"); expectReply("link.pos=0");
+  send("sta"); TEST_ASSERT_NULL(strstr(cap, "link."));
+}
+
 /* ---- settings: CRC / validate / defaults / ping-pong pick (pure logic) ---- */
 static void test_settings_crc32_vector(void) {
   TEST_ASSERT_EQUAL_HEX32(0xCBF43926, settings_crc32("123456789", 9));  /* CRC-32/ISO-HDLC */
@@ -404,5 +639,27 @@ int main(void) {
   RUN_TEST(test_settings_forward_compat_pre_filter_image);
   RUN_TEST(test_settings_pick_newest_seq);
   RUN_TEST(test_settings_pick_validity_fallback);
+  RUN_TEST(test_follow_nonzero_start_forward_reverse);
+  RUN_TEST(test_follow_signed_fraction);
+  RUN_TEST(test_follow_rounds_half_away_from_zero);
+  RUN_TEST(test_follow_fraction_does_not_accumulate_rounding);
+  RUN_TEST(test_follow_tolerance_edge_and_recovery);
+  RUN_TEST(test_follow_counter_wrap);
+  RUN_TEST(test_follow_travel_beyond_32_bits);
+  RUN_TEST(test_follow_error_saturates);
+  RUN_TEST(test_follow_invalid_config_changes_nothing);
+  RUN_TEST(test_follow_explicit_reference_offset);
+  RUN_TEST(test_follow_invalidate);
+  RUN_TEST(test_follow_simulated_lost_steps);
+  RUN_TEST(test_link_boots_off);
+  RUN_TEST(test_link_start_captures_reference);
+  RUN_TEST(test_link_explicit_reference);
+  RUN_TEST(test_link_uses_emitted_not_requested_steps);
+  RUN_TEST(test_link_rejects_without_changing_active);
+  RUN_TEST(test_link_off);
+  RUN_TEST(test_link_rewritten_feedback_position_invalidates);
+  RUN_TEST(test_link_monitor_leaves_motion_alone);
+  RUN_TEST(test_link_empty_line_never_replays_a_change);
+  RUN_TEST(test_link_in_settings_not_in_sta);
   return UNITY_END();
 }
