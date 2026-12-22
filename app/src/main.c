@@ -89,6 +89,9 @@ int main(void)
   for (int i = 0; i < SCALES_COUNT; i++)
     setScaleFilter(RampsData.shared.scales[i].timerHandle, RampsData.shared.scales[i].filterValue);
 
+  /* The pulse cadence must be initialized from the restored maximum speed. */
+  RampsStartMotion(&RampsData);
+
   /* Init and start the scheduler (tasks were created in RampsStart) */
   osKernelInitialize();
   osKernelStart();
