@@ -133,6 +133,7 @@ static const var_entry_t kVars[] = {
   { "servo.idx",     OFF(servo.indexSpeed),           VT_F32, 1, 0, 0    },
   { "servo.mode",    OFF(fastData.servoMode),         VT_U16, 1, 0, 0    },
   { "servo.pos",     OFF(servo.currentSteps),         VT_U32, 1, 0, V_RO },
+  { "servo.desired", OFF(servo.desiredSteps),         VT_U32, 1, 0, V_RO },
   { "servo.speed",   OFF(servo.currentSpeed),         VT_F32, 1, 0, V_RO },
   { "servo.tgt",     OFF(servo.stepsToGo),            VT_I32, 1, 0, 0    },
   { "diag.cycles",   OFF(fastData.cycles),            VT_U32, 1, 0, V_RO },
@@ -234,7 +235,8 @@ static void cmdSet(int argc, char **argv) {
 static void cmdSta(int argc, char **argv) {
   (void)argc; (void)argv;
   static const char *kStaVars[] = {
-    "scales.pos", "scales.speed", "servo.pos", "servo.speed", "servo.tgt", "servo.mode"
+    "scales.pos", "scales.speed", "servo.pos", "servo.speed", "servo.tgt", "servo.mode",
+    "scales.sync"
   };
   for (unsigned i = 0; i < sizeof(kStaVars) / sizeof(kStaVars[0]); i++) {
     const var_entry_t *v = findVar(kStaVars[i]);
@@ -363,7 +365,7 @@ static void cmdRollback(int argc, char **argv) {
 }
 
 static const cmd_t kCommands[] = {
-  { "sta",      cmdSta,      "fast read: scale pos/speed + servo pos/speed/tgt/mode" },
+  { "sta",      cmdSta,      "fast read: scale pos/speed/sync + servo pos/speed/tgt/mode" },
   { "set",      cmdSet,      "set <name> [idx] <value>" },
   { "get",      cmdGet,      "get <name>" },
   { "link",     cmdLink,     "link [off|<scale> <num> <den> <tol> [<refsteps> <refpos>]] - following error" },
