@@ -2,6 +2,17 @@
 
 <!-- version list -->
 
+## v0.7.3 (2026-12-22)
+
+### Bug Fixes
+
+- **protocol**: Reject a zero sync divisor
+  ([`40e43e0`](https://github.com/bartei/drdro-firmware-f4/commit/40e43e047b6e7ea37fad3c8c7c707df5378e2c72))
+
+- **ramps**: Drop the fractional carry when a sync divisor changes
+  ([`2220151`](https://github.com/bartei/drdro-firmware-f4/commit/2220151aad9b9299352c6d516cd4627f61e1840b))
+
+
 ## v0.7.2 (2026-12-22)
 
 ### Bug Fixes
