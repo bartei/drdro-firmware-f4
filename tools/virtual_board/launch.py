@@ -7,6 +7,20 @@ import shutil
 import subprocess
 import sys
 
+# Refuse to run unless the isolated copy wins over any installed (editable) `dro`.
+BOOT = """
+import os, runpy, sys
+import dro
+copy, script = sys.argv.pop(1), sys.argv.pop(1)
+if not os.path.realpath(dro.__file__).startswith(os.path.realpath(copy) + os.sep):
+    sys.exit("Pi GUI would import " + dro.__file__ + " instead of the isolated copy")
+print("Pi GUI imports", dro.__file__, flush=True)
+if script:
+    runpy.run_path(script, run_name="__main__")
+else:
+    runpy.run_module("dro.main", run_name="__main__", alter_sys=True)
+"""
+
 
 def prepare_pi(machine, source, folder, port):
     if not (source / "dro" / "main.py").is_file():
@@ -37,14 +51,22 @@ def prepare_pi(machine, source, folder, port):
 
 
 @contextmanager
-def pi_app(machine, source, folder, port):
+def pi_app(machine, source, folder, port, script=None):
     if source is None:
         yield None
         return
     prepare_pi(machine, source, folder, port)
     env = dict(os.environ, HOME=str(folder), KIVY_HOME=str(folder / ".kivy"),
                XDG_CONFIG_HOME=str(folder / ".config"), PYTHONPATH=str(folder))
-    process = subprocess.Popen([sys.executable, "-m", "dro.main"], cwd=folder, env=env)
+    # X11 looks for its cookie in HOME, which now points at the temporary folder.
+    cookie = Path.home() / ".Xauthority"
+    if "XAUTHORITY" not in env and cookie.is_file():
+        env["XAUTHORITY"] = str(cookie)
+    # The DRO screens are laid out for the 1024x600 panel.
+    env.setdefault("KCFG_GRAPHICS_WIDTH", "1024")
+    env.setdefault("KCFG_GRAPHICS_HEIGHT", "600")
+    process = subprocess.Popen([sys.executable, "-c", BOOT, str(folder),
+                                str(script.resolve()) if script else ""], cwd=folder, env=env)
     try:
         yield process
     finally:

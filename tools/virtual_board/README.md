@@ -1,25 +1,77 @@
 # Virtual drDRO board
 
-From the firmware root use Python 3.10+, Linux and a C compiler. The server
-builds the current firmware protocol at startup and listens on loopback.
+Run the Pi DRO against this firmware tree with no hardware. The simulator builds
+the real line protocol for the host, listens on loopback and lets you play the
+part of the encoders and spindle. Python 3.10+, Linux and a C compiler.
+
+From the firmware root, panel and Pi app together:
 
 ```sh
-python3 -m tools.virtual_board mill --trace --script tools/virtual_board/demo.txt
+/path/to/pi/.venv/bin/python -m tools.virtual_board mill --panel --pi /path/to/pi-checkout
 ```
 
-Connect the Pi app to 127.0.0.1 port 5555 over TCP. Alternatively use the Pi
-virtualenv and add `--pi /path/to/pi` to run an isolated copy with temporary
-settings. Close it or press Ctrl-C to finish. Use `lathe` for X/Z/reserved/S,
-`mill` for X/Y/Z/S. S stays on input 4 unless omitted with `--no-spindle`.
-Linear channels use 1000 counts/mm. S uses 3600 counts/revolution.
+Without `--panel` it runs headless and needs only the standard library. Without
+`--pi`, connect a Pi app to 127.0.0.1 port 5555 over TCP. Closing the panel or
+the Pi app, or pressing Ctrl-C, ends the run.
 
-Scenario lines set absolute mm positions (`x 5`, `y 0`, `z -1.25`), wait seconds
-(`wait 2`), or control S with `rpm 900`, `start`, `stop`, `direct`, `backgear`,
-`reverse` or `forward`. Use `drop` to disconnect or `quit` to finish. Otherwise
-the final state holds. Use `--ramp 600` for RPM/s and `--gear 6` for 6:1 reduction.
-With `--follow-spindle` on compatible firmware, omit start/stop from scripts.
-The Pi spindle request then controls rotation. Speed and gearing stay local.
+`--pi` copies `dro/` to a temporary folder with its own HOME and config.ini,
+preset for the machine, and refuses to start if Python would import `dro` from
+anywhere else. The checkout and your settings are not touched. Changes made in
+that DRO are lost on exit.
 
-Select another source tree with `--firmware PATH`. See [native](native/README.md)
-for limitations. This is an encoder simulator. No physics, servo step generation,
-hardware timing or flashing. The graphical control panel is pending.
+| Preset | Input 0 | Input 1 | Input 2 | Input 3 |
+| --- | --- | --- | --- | --- |
+| `mill` | X | Y | Z | S |
+| `lathe` | X | Z | undefined, kept for a cross-slide | S |
+
+`--no-spindle` omits S. Linear channels use 1000 counts/mm, S 3600 counts/rev.
+
+## Panel
+
+- **Axes.** Type a signed position in mm and press Go, step by the selected
+  increment, or hold `<< hold` / `hold >>` to move at the selected speed.
+  Releasing, losing window focus or minimizing stops the motion; it does not
+  resume by itself. Raw is what the firmware reports.
+- **Spindle.** RPM setting, direction, backgear (`--gear`, 6:1) and Start/Stop.
+  Actual RPM follows a linear ramp (`--ramp`, 600 RPM/s).
+- **Follow mode.** `--follow-spindle` disables Start/Stop: only the firmware
+  spindle request turns S. After Stop and release it stays off until a new start.
+- **Link.** *Drop once* closes the socket and lets the DRO reconnect. *Unplug*
+  refuses connections until *Reconnect*. The board keeps its state through both.
+  A very short drop may go unnoticed by the DRO; use Unplug to force it.
+- **Reset board** (press twice) restores factory settings and zeroes the
+  counters. Encoders and spindle stay where they are.
+
+## Scenarios
+
+`--script FILE` plays one command per line, with or without the panel. See
+`demo.txt`.
+
+| Line | Effect |
+| --- | --- |
+| `x 5`, `y 0`, `z -1.25` | absolute position in mm |
+| `wait 2` | seconds |
+| `rpm 900`, `start`, `stop` | spindle; no `start`/`stop` in follow mode |
+| `direct`, `backgear`, `forward`, `reverse` | gear and direction |
+| `drop`, `unplug`, `replug`, `reset` | link and board |
+| `shot file.png` | picture of the panel (needs `--panel`) |
+| `quit` | exit; otherwise the last state holds |
+
+## Tests
+
+```sh
+python3 -m unittest tools.virtual_board.test_virtual_board      # headless
+xvfb-run -a /path/to/pi/.venv/bin/python -m unittest tools.virtual_board.test_panel
+DRO_PI=/path/to/pi-checkout DRO_SHOTS=/tmp/shots xvfb-run -a \
+    /path/to/pi/.venv/bin/python -m unittest tools.virtual_board.test_pi
+```
+
+The last one starts the real Pi GUI on both presets and leaves screenshots in
+`DRO_SHOTS`.
+
+## Limits
+
+Select another source tree with `--firmware PATH`; see [native](native/README.md).
+This simulates encoders only. No physics, step generation, servo counters,
+hardware timing or flashing. After a firmware `update` command the board stops
+answering until it is reset.

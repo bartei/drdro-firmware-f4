@@ -2,6 +2,13 @@
 from dataclasses import dataclass
 import math
 
+LIMIT = 1_000_000  # units either side of zero
+
+
+def wrap32(value):
+    """Wrap like the firmware's int32 position counters."""
+    return (value + 2**31) % 2**32 - 2**31
+
 
 @dataclass
 class Axis:
@@ -21,12 +28,12 @@ class Axis:
         return round(self.rate * self.per_unit)
 
     def move_to(self, value):
-        if not math.isfinite(value) or abs(value) > 1_000_000:
+        if not math.isfinite(value) or abs(value) > LIMIT:
             raise ValueError("Enter a finite position within ±1,000,000 units")
         self.position = round(value * self.per_unit) / self.per_unit
 
     def advance(self, seconds):
-        self.position += self.rate * seconds
+        self.position = max(-LIMIT, min(LIMIT, self.position + self.rate * seconds))
 
 
 @dataclass
@@ -57,6 +64,15 @@ class Spindle:
     @property
     def speed(self):
         return round(self.rpm * self.per_turn / 60)
+
+    @property
+    def state(self):
+        target = self.target
+        if self.rpm == target:
+            return "at speed" if target else "stopped"
+        if self.rpm * target < 0:
+            return "reversing"
+        return "ramping up" if abs(target) > abs(self.rpm) else "ramping down"
 
     def advance(self, seconds):
         # Integrate the ramp and any remaining constant-speed segment exactly.

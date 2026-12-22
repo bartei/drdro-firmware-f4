@@ -8,6 +8,8 @@ import sys
 from tempfile import TemporaryDirectory
 import time
 
+from .machine import wrap32
+
 
 class Firmware:
     def __init__(self, source):
@@ -28,7 +30,16 @@ class Firmware:
         self.lib.sim_position.restype = c.c_int32
         self.lib.sim_spindle.restype = c.c_int
         self.output = c.create_string_buffer(65536)
+        self.reset()
+        self.has_spindle = self.lib.sim_spindle() >= 0
+
+    def reset(self):
+        """Factory start: default settings, zero counters, spindle request off."""
         self.lib.sim_init()
+        reply = self.feed(b"version\r").decode("ascii", "replace")
+        self.lib.sim_disconnect()  # A client must not be able to repeat our command.
+        self.version = next((line.partition("=")[2] for line in reply.splitlines()
+                             if line.startswith("version=")), "unknown")
 
     def feed(self, data):
         n = self.lib.sim_feed(data, len(data), self.output, len(self.output))
@@ -47,6 +58,9 @@ class Link:
             raise ValueError("--follow-spindle requires S and firmware with spindle requests")
         self.last = time.monotonic()
         self.writer = None
+        self.online = True       # False while the simulated cable is unplugged
+        self.updating = False    # firmware left for the bootloader; needs a reset
+        self.last_poll = None
         self.log = deque(maxlen=50)
         self.polls = 0
         self.writes = 0
@@ -60,8 +74,45 @@ class Link:
         self.machine.advance(now - self.last)
         self.last = now
         for axis in self.machine.channels:
-            self.fw.lib.sim_set_scale(axis.index, axis.counts + self.offsets[axis.index],
-                                      axis.speed)
+            self.fw.lib.sim_set_scale(axis.index, wrap32(axis.counts + self.offsets[axis.index]),
+                                      wrap32(axis.speed))
+
+    @property
+    def connected(self):
+        return self.writer is not None and not self.writer.is_closing()
+
+    def raw(self, axis):
+        """Counts the firmware currently reports for this channel."""
+        return self.fw.lib.sim_position(axis.index)
+
+    def switch_spindle(self, running):
+        """Local on/off switch. Ignored in follow mode, where only firmware decides."""
+        if self.machine.spindle and not self.follow:
+            self.tick()
+            self.machine.spindle.running = running
+
+    def unplug(self):
+        if self.online:
+            self.online = False
+            self.event("Link unplugged")
+            self.drop()
+
+    def replug(self):
+        if not self.online:
+            self.online = True
+            self.event("Link plugged in")
+
+    def reset_board(self):
+        """Factory-reset the simulated board. The handwheels and spindle stay where they are."""
+        self.tick()
+        self.drop()
+        self.fw.reset()
+        self.partial.clear()
+        self.updating = False
+        for axis in self.machine.channels:
+            self.offsets[axis.index] = wrap32(-axis.counts)
+        self.event("Board reset to factory settings")
+        self.tick()
 
     def event(self, text):
         line = time.strftime("%H:%M:%S  ") + text
@@ -75,7 +126,10 @@ class Link:
         # Board-side position writes change the count origin, not the handwheel.
         for axis in self.machine.channels:
             actual = self.fw.lib.sim_position(axis.index)
-            self.offsets[axis.index] = actual - axis.counts
+            self.offsets[axis.index] = wrap32(actual - axis.counts)
+        if b"update=ready" in reply:
+            self.updating = True
+            self.event("Bootloader is not simulated; reset the board")
         for byte in data:
             if byte in (10, 13):
                 if self.partial:
@@ -83,6 +137,7 @@ class Link:
                     self.partial.clear()
                     if command.split("*")[0] == "sta":
                         self.polls += 1
+                        self.last_poll = self.last
                     else:
                         if command.startswith("set "):
                             self.writes += 1
@@ -96,13 +151,15 @@ class Link:
             self.writer.close()
 
     async def serve_pi(self, reader, writer):
-        if self.writer is not None:
+        if not self.online or self.writer is not None:
             writer.close()
             return
         self.writer = writer
         self.event("DRO connected")
         try:
             while data := await reader.read(32):
+                if writer.is_closing():
+                    break  # Dropped: discard whatever was still buffered.
                 reply = self.receive(data)
                 if reply:
                     writer.write(reply)
