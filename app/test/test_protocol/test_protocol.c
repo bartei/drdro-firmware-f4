@@ -106,6 +106,16 @@ static void test_set_array_element(void) {
   TEST_ASSERT_EQUAL_INT32(0, shared.scales[0].syncRatioNum);   /* others untouched */
 }
 
+static void test_set_zero_divisor_rejected(void) {
+  shared.scales[1].syncRatioDen = 100;
+  run("set scales.den 1 0");
+  TEST_ASSERT_NOT_NULL(strstr(cap, "error=value out of range"));
+  TEST_ASSERT_EQUAL_INT32(100, shared.scales[1].syncRatioDen);
+  capReset();
+  run("set scales.den 1 -5");                         /* negative stays legal */
+  TEST_ASSERT_EQUAL_INT32(-5, shared.scales[1].syncRatioDen);
+}
+
 static void test_get_array_grouped(void) {
   shared.scales[0].syncRatioNum = 1; shared.scales[1].syncRatioNum = 2;
   shared.scales[2].syncRatioNum = 3; shared.scales[3].syncRatioNum = 4;
@@ -374,6 +384,7 @@ int main(void) {
   RUN_TEST(test_servo_period_limits);
   RUN_TEST(test_set_get_index_speed);
   RUN_TEST(test_set_array_element);
+  RUN_TEST(test_set_zero_divisor_rejected);
   RUN_TEST(test_get_array_grouped);
   RUN_TEST(test_sta);
   RUN_TEST(test_settings_dumps_all);
