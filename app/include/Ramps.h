@@ -68,6 +68,7 @@ typedef struct {
   uint32_t position;
   int32_t scaledDelta;
   int32_t error;
+  int32_t errorDen;      /* divisor that error was accumulated under */
 } deltaPosError_t;
 
 typedef struct {
