@@ -148,6 +148,7 @@ A ready-to-use VS Code dev container (PlatformIO + STM32 toolchain + serial tool
 - `HARDWARE.md` — known hardware bugs to fix on the next PCB run.
 - `dualbank_design.md` / `dualbank_todo.md` — dual-bank update system (current design + tracker).
 - `protocol_design.md` / `protocol_todo.md` — line protocol + IAP rationale.
+- `spindle_request.md` — spindle run request: wire contract and bench check.
 - `bootloader_todo.md` — IAP bootloader groundwork (B0–B5).
 - `migration_todo.md` — peripheral/pin map + architecture reference (Cube→PlatformIO).
 - `migration_checklist.md` — migration progress (motion HW-verification still open).

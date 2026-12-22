@@ -32,6 +32,7 @@ static HAL_StatusTypeDef HAL_FLASH_Program(uint32_t type, uint32_t addr, uint64_
 /* ---- link stubs for Protocol.c (built into every native test) ------------ */
 void EnterBootloader(void)                          { }
 void setScaleFilter(TIM_HandleTypeDef *t, uint16_t f) { (void)t; (void)f; }
+uint32_t HAL_GetTick(void) { return 0; }
 void MockUartCapture(const uint8_t *d, uint16_t n)  { (void)d; (void)n; }
 
 void setUp(void)    {}

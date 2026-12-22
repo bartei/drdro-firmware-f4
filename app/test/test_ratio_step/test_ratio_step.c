@@ -17,6 +17,7 @@ void    EnterBootloader(void)                    { }   /* HW jump; stubbed for h
 static TIM_HandleTypeDef *filtHandle; static uint16_t filtValue; static int filtCalls;
 void setScaleFilter(TIM_HandleTypeDef *t, uint16_t f) { filtHandle = t; filtValue = f; filtCalls++; }
 
+uint32_t HAL_GetTick(void) { return 0; }
 void MockUartCapture(const uint8_t *d, uint16_t n) { (void)d; (void)n; }
 
 static deltaPosError_t d;

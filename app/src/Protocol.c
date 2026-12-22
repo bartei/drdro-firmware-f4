@@ -19,6 +19,7 @@
 #include "Bootloader.h"
 #include "SettingsStore.h"
 #include "FollowMonitor.h"
+#include "Spindle.h"
 
 /* ---- bound UART + shared data ------------------------------------------- */
 static UART_HandleTypeDef *sUart = NULL;
@@ -41,6 +42,13 @@ static char    sPendEOL = 0;                   /* last terminator, for \r\n pair
 static char    sReady[PROTOCOL_LINE_MAX + 1];  /* last completed line             */
 static volatile uint8_t sReadyFlag = 0;
 static char    sLast[PROTOCOL_LINE_MAX + 1];   /* previous command (for repeat)   */
+
+/* Staleness of the buffered line, consulted only by `spindle start`. Tick
+ * differences are unsigned, so they survive HAL_GetTick() wrapping. */
+static uint32_t sByteTick;                     /* arrival of the last byte        */
+static uint8_t  sLineStale;                    /* in-progress line had a long gap */
+static uint8_t  sReadyStale;                   /* ...same, for sReady             */
+static uint8_t  sStale;                        /* ...same, for the line running   */
 
 /* ---- checksum (XOR-8, hex) — isolated so it can become CRC-8/16 later ---- */
 static uint8_t protoCksum(const char *buf, int len) {
@@ -277,6 +285,29 @@ static void cmdLink(int argc, char **argv) {
     if (strncmp(v->name, "link.", 5) == 0) emitVar(v);
 }
 
+/* ---- spindle run request ------------------------------------------------ */
+/* Bare `spindle` reports; start/stop/release act, then report. The state is kept
+ * out of the variable registry and the settings image on purpose. */
+static void cmdSpindle(int argc, char **argv) {
+  if (argc > 1) {
+    unsigned ev = 0;
+    if (argc == 2) {
+      if      (strcmp(argv[1], "start")   == 0) ev = SPINDLE_EV_START;
+      else if (strcmp(argv[1], "stop")    == 0) ev = SPINDLE_EV_STOP;
+      else if (strcmp(argv[1], "release") == 0) ev = SPINDLE_EV_RELEASE;
+    }
+    if (!ev) { respError("usage: spindle [start|stop|release]"); return; }
+    /* An empty line repeats the last command. A start must never be repeated:
+     * a stray newline after a reconnect would replay it. */
+    if (ev == SPINDLE_EV_START) sLast[0] = '\0';
+    if (ev == SPINDLE_EV_START && sStale) { respError("stale line"); return; }
+    if (!SpindleRequest(ev)) { respError("stop held"); return; }
+  }
+  respKV("spindle.run",    SpindleState()->run      ? "1" : "0");
+  respKV("spindle.stop",   SpindleState()->stopHeld ? "1" : "0");
+  respKV("spindle.output", SpindleOutputName());
+}
+
 /* Enter the IAP bootloader: arm the handshake word, ack, then reset (done in
  * ProtocolService once the ack has fully left the wire). See include/Bootloader.h. */
 static volatile uint8_t sResetPending = 0;
@@ -339,6 +370,7 @@ static const cmd_t kCommands[] = {
   { "settings", cmdSettings, "dump all variables" },
   { "save",     cmdSave,     "persist settings to flash (motion stopped)" },
   { "load",     cmdLoad,     "reload settings from flash" },
+  { "spindle",  cmdSpindle,  "spindle [start|stop|release] — run request; bare reports" },
   { "bank",     cmdBank,     "bank [<0|1>] — active bank: report, or select for next boot" },
   { "rollback", cmdRollback, "switch to the other bank and reboot into it" },
   { "version",  cmdVersion,  "firmware version" },
@@ -385,10 +417,16 @@ void ProtocolProcessLine(char *line) {
 
 /* ---- RX byte feed (ISR-safe: no blocking, emits nothing) ----------------- */
 void ProtocolFeedByte(uint8_t b) {
+  uint32_t now = HAL_GetTick();
+  if (sLen == 0)                                        sLineStale = 0;
+  else if (now - sByteTick > SPINDLE_START_MAX_GAP_MS)  sLineStale = 1;
+  sByteTick = now;
+
   if (b == '\r' || b == '\n') {
     if (sLen > 0) {                           /* finalize a content line          */
       sLine[sLen] = '\0';
       memcpy(sReady, sLine, sLen + 1);
+      sReadyStale = sLineStale;
       sReadyFlag = 1;
       sLen = 0;
       sPendEOL = (char)b;
@@ -396,6 +434,7 @@ void ProtocolFeedByte(uint8_t b) {
       sPendEOL = 0;                           /* swallow the 2nd half of \r\n      */
     } else {                                  /* deliberate empty line → repeat    */
       sReady[0] = '\0';
+      sReadyStale = 0;
       sReadyFlag = 1;
       sPendEOL = 0;
     }
@@ -411,12 +450,15 @@ void ProtocolService(void) {
   if (!sReadyFlag) return;
   sReadyFlag = 0;
   sTxActive = 1;                       /* ignore self-echo during the response   */
+  sStale = sReadyStale;
   ProtocolProcessLine(sReady);
+  sStale = 0;                          /* direct ProtocolProcessLine() calls are fresh */
   sTxActive = 0;
   sRxLines++;                          /* command processed → blink the LED       */
 
   if (sResetPending) {                 /* `update`/`reset`: ack is sent (blocking TX waits */
     osDelay(5);                        /* for TC); let the line settle, then hand off.     */
+    SpindleRequest(SPINDLE_EV_STOP);   /* the jump leaves GPIO levels as they are */
     EnterBootloader();                 /* JUMP to the bootloader (BOOT0-safe; no return).  */
   }                                    /* BOOT_FLAG (set by `update`) selects CLI vs boot. */
 }
@@ -445,7 +487,8 @@ static void protocolTask(void *arg) {
 void ProtocolStart(UART_HandleTypeDef *huart, rampsSharedData_t *shared) {
   sUart = huart;
   sShared = shared;
-  sLen = 0; sPendEOL = 0; sReadyFlag = 0; sTxActive = 0; sRxLines = 0;
+  sLen = 0; sPendEOL = 0; sReadyFlag = 0; sStale = 0; sResetPending = 0; sTxActive = 0; sRxLines = 0;
   sLine[0] = '\0'; sReady[0] = '\0'; sLast[0] = '\0';
+  SpindleInit();                       /* boot: run request off */
   sTask = osThreadNew(protocolTask, NULL, &kProtoTaskAttr);
 }
