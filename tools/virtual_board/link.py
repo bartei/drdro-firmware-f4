@@ -2,13 +2,18 @@
 import asyncio
 from collections import deque
 import ctypes as c
+import math
 from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import time
 
-from .machine import wrap32
+TICK = 1e-5           # one TIM9 period
+MAX_CATCHUP = 0.25    # s of firmware time run at once; a longer stall is slipped
+MAX_COUNTS = 30000    # the ISR reads encoder deltas as int16
+SERVO = ("requested", "emitted", "motor", "direction", "enabled", "mode", "speed", "to_go", "sync")
+MODES = {0: "off", 1: "sync/index", 2: "jog"}
 
 
 class Firmware:
@@ -22,8 +27,12 @@ class Firmware:
             self.lib = c.CDLL(str(library))
         self.lib.sim_init.restype = None
         self.lib.sim_disconnect.restype = None
-        self.lib.sim_set_scale.argtypes = [c.c_int, c.c_int32, c.c_int32]
-        self.lib.sim_set_scale.restype = None
+        self.lib.sim_origin.argtypes = [c.POINTER(c.c_int64)]
+        self.lib.sim_origin.restype = None
+        self.lib.sim_run.argtypes = [c.c_uint32, c.POINTER(c.c_int64)]
+        self.lib.sim_run.restype = None
+        self.lib.sim_servo.argtypes = [c.POINTER(c.c_double)]
+        self.lib.sim_servo.restype = None
         self.lib.sim_feed.argtypes = [c.c_char_p, c.c_size_t, c.c_void_p, c.c_size_t]
         self.lib.sim_feed.restype = c.c_int
         self.lib.sim_position.argtypes = [c.c_int]
@@ -40,6 +49,21 @@ class Firmware:
         self.lib.sim_disconnect()  # A client must not be able to repeat our command.
         self.version = next((line.partition("=")[2] for line in reply.splitlines()
                              if line.startswith("version=")), "unknown")
+
+    def origin(self, counts):
+        self.lib.sim_origin((c.c_int64 * 4)(*counts))
+
+    def run(self, ticks, counts):
+        self.lib.sim_run(ticks, (c.c_int64 * 4)(*counts))
+
+    def servo(self):
+        values = (c.c_double * len(SERVO))()
+        self.lib.sim_servo(values)
+        state = {name: value if name == "speed" else int(value)
+                 for name, value in zip(SERVO, values)}
+        # Wraps like the firmware's own counters.
+        state["backlog"] = (state["requested"] - state["emitted"] + 2**31) % 2**32 - 2**31
+        return state
 
     def feed(self, data):
         n = self.lib.sim_feed(data, len(data), self.output, len(self.output))
@@ -66,17 +90,68 @@ class Link:
         self.polls = 0
         self.writes = 0
         self.partial = bytearray()
-        self.offsets = [0] * 4
+        self.owed = 0.0          # firmware time not yet run, s
+        self.simulated = 0.0     # firmware time run, s
+        self.slipped = 0.0       # firmware time given up after a stall, s
+        self.busy = 0.0          # wall time spent in the native step loop, s
+        self.traced, self.traced_at = None, 0.0
+        self.fed = self.counts()
+        firmware.origin(self.fed)
+
+    def counts(self):
+        """Handwheel and spindle counts by input number."""
+        counts = [0] * 4
+        for channel in self.machine.channels:
+            counts[channel.index] = channel.counts
+        return counts
 
     def tick(self):
         now = time.monotonic()
+        elapsed, self.last = now - self.last, now
+        self.advance(elapsed)
+        if self.trace and now - self.traced_at >= 1:
+            text = self.servo_text()
+            if text != self.traced:
+                print(time.strftime("%H:%M:%S  ") + text, flush=True)
+                self.traced, self.traced_at = text, now
+
+    def restart_clock(self):
+        """Forget time spent starting up; it is not a stall of a running board."""
+        self.last = time.monotonic()
+        self.owed = self.slipped = 0.0
+
+    def advance(self, seconds):
+        """Move the machine, then run the firmware for the same length of time."""
         if self.follow:
             self.machine.spindle.running = self.fw.lib.sim_spindle() == 1
-        self.machine.advance(now - self.last)
-        self.last = now
-        for axis in self.machine.channels:
-            self.fw.lib.sim_set_scale(axis.index, wrap32(axis.counts + self.offsets[axis.index]),
-                                      wrap32(axis.speed))
+        self.machine.advance(seconds)
+        self.owed += seconds
+        if self.owed > MAX_CATCHUP:
+            self.slipped += self.owed - MAX_CATCHUP
+            self.owed = MAX_CATCHUP
+        counts = self.counts()
+        moved = max(abs(new - old) for new, old in zip(counts, self.fed))
+        # A typed position is a jump: it needs enough ticks even if no time has passed.
+        ticks = max(int(self.owed / TICK), math.ceil(moved / MAX_COUNTS))
+        if not ticks:
+            return
+        self.owed = max(0.0, self.owed - ticks * TICK)
+        start = time.perf_counter()
+        self.fw.run(ticks, counts)
+        self.busy += time.perf_counter() - start
+        self.simulated += ticks * TICK
+        self.fed = counts
+
+    def servo_text(self):
+        s = self.fw.servo()
+        return (f"servo mode={MODES.get(s['mode'], s['mode'])} ena={'on' if s['enabled'] else 'off'} "
+                f"dir={s['direction']:+d} speed={s['speed']:+.0f}/s requested={s['requested']} "
+                f"emitted={s['emitted']} backlog={s['backlog']} pulses={s['motor']}")
+
+    def timing_text(self):
+        load = 100 * self.busy / self.simulated if self.simulated else 0
+        return (f"firmware time {self.simulated:.1f} s, slipped {1000 * self.slipped:.0f} ms, "
+                f"step loop {load:.1f}% of a core")
 
     @property
     def connected(self):
@@ -110,8 +185,7 @@ class Link:
         self.fw.reset()
         self.partial.clear()
         self.updating = False
-        for axis in self.machine.channels:
-            self.offsets[axis.index] = wrap32(-axis.counts)
+        self.owed = 0.0
         self.event("Board reset to factory settings")
         self.tick()
 
@@ -131,10 +205,6 @@ class Link:
     def receive(self, data):
         self.tick()
         reply = self.fw.feed(data)
-        # Board-side position writes change the count origin, not the handwheel.
-        for axis in self.machine.channels:
-            actual = self.fw.lib.sim_position(axis.index)
-            self.offsets[axis.index] = wrap32(actual - axis.counts)
         if b"update=ready" in reply:
             self.updating = True
             self.event("Bootloader is not simulated; reset the board")

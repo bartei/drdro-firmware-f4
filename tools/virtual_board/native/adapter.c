@@ -1,4 +1,5 @@
-/* Native bridge for the actual firmware protocol, using its native test HAL. */
+/* Native bridge for the actual firmware protocol and motion code, using its
+ * native test HAL. */
 #include <limits.h>
 #include <time.h>
 #include "host_hal.h"
@@ -23,11 +24,12 @@ static volatile uint32_t boot_flag;
 /* Keep the actual parser, byte assembler, registry and handlers together.
  * Older firmware never cleared sResetPending on ProtocolStart: hardware reset
  * cleared all statics for it. Reset that one flag when rebooting in-process. */
+/* Firmware with the single ratio row blocks the protocol task until the step
+ * ISR takes its request. Let simulated time run while it waits. */
+static void sim_row_wait(void);
+#define ROW_WAIT() sim_row_wait()
 #include "Protocol.c"
-
-static rampsSharedData_t shared;
-static TIM_HandleTypeDef timers[SCALES_COUNT];
-static UART_HandleTypeDef uart;
+#include "motion.h"
 
 /* Slot arrays accommodate length-based CRC validation and are word-aligned. */
 static uint32_t flash_slots[2][SETTINGS_USED_MAX / sizeof(uint32_t)];
@@ -95,16 +97,14 @@ void EnterBootloader(void) {
 }
 
 static void start_application(void) {
-    memset(&shared, 0, sizeof shared);
-    for (int index = 0; index < SCALES_COUNT; ++index) {
-        shared.scales[index].timerHandle = &timers[index];
-    }
-    SettingsApply(&shared);
     boot_flag = 0;
     reboot_requested = false;
     bootloader_active = false;
     sResetPending = 0;
-    ProtocolStart(&uart, &shared);
+#if SIM_HAS_ROW
+    memset(&gRowControl, 0, sizeof gRowControl);  /* a reset clears the firmware's statics */
+#endif
+    start_motion();                  /* RampsStart() also starts the protocol */
 }
 
 void sim_init(void) {
@@ -118,17 +118,47 @@ void sim_init(void) {
 void sim_set_scale(int index, int32_t position, int32_t speed) {
     if (index < 0 || index >= SCALES_COUNT)
         return;
-    shared.scales[index].position = position;
-    shared.scales[index].speed = speed;
+    board.shared.scales[index].position = position;
+    board.shared.scales[index].speed = speed;
 #if SIM_HAS_FOLLOW
-    FollowMonitorPoll(&shared);
+    FollowMonitorPoll(&board.shared);
 #endif
 }
 
 int32_t sim_position(int index) {
     if (index < 0 || index >= SCALES_COUNT)
         return 0;
-    return shared.scales[index].position;
+    return board.shared.scales[index].position;
+}
+
+/* Count the handwheels from here without moving the encoder timers. */
+void sim_origin(const int64_t *counts) {
+    memcpy(fed, counts, sizeof fed);
+}
+
+/* Advance simulated time by `count` TIM9 periods. In the bootloader nothing
+ * runs, but the handwheels are still followed. */
+void sim_run(uint32_t count, const int64_t *counts) {
+    if (bootloader_active)
+        memcpy(fed, counts, sizeof fed);
+    else
+        run_ticks(count, counts);
+}
+
+/* Servo state as doubles, in the order link.SERVO names them. */
+void sim_servo(double *out) {
+    unsigned sync = 0;
+    for (int i = 0; i < SCALES_COUNT; ++i)
+        sync |= (unsigned)(board.shared.scales[i].syncEnable != 0) << i;
+    out[0] = (int32_t)board.shared.servo.desiredSteps;
+    out[1] = (int32_t)board.shared.servo.currentSteps;
+    out[2] = (double)motor;
+    out[3] = dir_level ? 1 : -1;
+    out[4] = ena_level ? 0 : 1;          /* servoEnableTask drives ENA low to enable */
+    out[5] = board.shared.fastData.servoMode;
+    out[6] = board.shared.fastData.servoSpeed;
+    out[7] = board.shared.servo.stepsToGo;
+    out[8] = sync;
 }
 
 int sim_spindle(void) {
@@ -145,7 +175,7 @@ int sim_feed(const uint8_t *data, size_t n, uint8_t *out, size_t capacity) {
     response_size = 0;
     response_overflow = false;
 #if SIM_HAS_FOLLOW
-    FollowMonitorPoll(&shared);
+    FollowMonitorPoll(&board.shared);
 #endif
 
     for (size_t index = 0; index < n && !bootloader_active; ++index) {

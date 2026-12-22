@@ -4,6 +4,7 @@ import asyncio
 from pathlib import Path
 import signal
 import sys
+import time
 from tempfile import TemporaryDirectory
 
 from .launch import pi_app
@@ -54,6 +55,8 @@ async def run(args):
     port = server.sockets[0].getsockname()[1]
     print(f"Virtual {args.machine} listening on 127.0.0.1:{port}", flush=True)
 
+    started, cpu = time.monotonic(), time.process_time()
+
     async def clock(child):
         while True:
             link.tick()
@@ -92,6 +95,9 @@ async def run(args):
                     for task in tasks:
                         task.cancel()
                     await asyncio.gather(*tasks, return_exceptions=True)
+                    used = 100 * (time.process_time() - cpu) / max(1e-3, time.monotonic() - started)
+                    print(link.servo_text())
+                    print(f"{link.timing_text()}, simulator process {used:.0f}% CPU", flush=True)
 
 
 if __name__ == "__main__":

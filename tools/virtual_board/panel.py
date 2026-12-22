@@ -14,7 +14,7 @@ def create_panel(link, kivy_home):
     os.environ["KCFG_KIVY_LOG_LEVEL"] = "warning"
     os.environ["KCFG_KIVY_EXIT_ON_ESCAPE"] = "0"
     os.environ["KCFG_GRAPHICS_WIDTH"] = "1000"
-    os.environ["KCFG_GRAPHICS_HEIGHT"] = "720"
+    os.environ["KCFG_GRAPHICS_HEIGHT"] = "780"
     # A right click otherwise leaves a fake touch down, which would hold an axis moving.
     os.environ["KCFG_INPUT_MOUSE"] = "mouse,disable_multitouch"
     try:

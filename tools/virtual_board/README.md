@@ -70,6 +70,7 @@ that DRO are lost on exit.
 
 ```sh
 python3 -m unittest tools.virtual_board.test_virtual_board      # headless
+DRO_FIRMWARE=/path/to/tree python3 -m unittest tools.virtual_board.test_servo
 xvfb-run -a /path/to/pi/.venv/bin/python -m unittest tools.virtual_board.test_panel
 DRO_PI=/path/to/pi-checkout DRO_SHOTS=/tmp/shots xvfb-run -a \
     /path/to/pi/.venv/bin/python -m unittest tools.virtual_board.test_pi
@@ -78,9 +79,18 @@ DRO_PI=/path/to/pi-checkout DRO_SHOTS=/tmp/shots xvfb-run -a \
 The last one starts the real Pi GUI on both presets and leaves screenshots in
 `DRO_SHOTS`.
 
+## Servo output
+
+The firmware's own step ISR and tasks run in real time, fed by the simulated
+encoders, so sync, jog, indexing moves and ENA work from the Pi app. The panel
+and `--trace` show requested and emitted steps, backlog, direction, speed, mode
+and enable. *Motor position* is the number of STEP pulses counted on the pins.
+It is not a measured axis: there is no load, inertia, missed step or feedback,
+and it moves no encoder. After a stall longer than 0.25 s the firmware runs only
+0.25 s and reports the rest as slipped.
+
 ## Limits
 
 Select another source tree with `--firmware PATH`; see [native](native/README.md).
-This simulates encoders only. No physics, step generation, servo counters,
-hardware timing or flashing. After a firmware `update` command the board stops
-answering until it is reset.
+No physics, hardware timing or flashing. After a firmware `update` command the
+board stops answering until it is reset.

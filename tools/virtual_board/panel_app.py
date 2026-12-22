@@ -14,9 +14,11 @@ from kivy.uix.label import Label
 from kivy.uix.textinput import TextInput
 from kivy.uix.togglebutton import ToggleButton
 
+from .link import MODES
+
 STEPS = (0.001, 0.01, 0.1, 1.0, 10.0)   # mm
 SPEEDS = (0.1, 1.0, 5.0, 25.0)          # mm/s while held
-HISTORY = 9
+HISTORY = 5
 POLL_COUNT_PERIOD = 1.0                 # s between updates of the displayed poll count
 
 LEFT, RIGHT, UP, DOWN, PAGEUP, PAGEDOWN = 276, 275, 273, 274, 280, 281
@@ -175,6 +177,7 @@ class PanelApp(App):
         else:
             root.add_widget(row(label("No spindle (--no-spindle)"), height=30))
 
+        self.build_servo(root)
         self.message_text = label(color=(1, 0.7, 0.2, 1), font_size=14)
         root.add_widget(row(self.message_text, height=22))
         root.add_widget(row(label("Commands from the DRO, newest first (sta polls only counted)",
@@ -224,6 +227,29 @@ class PanelApp(App):
             button("−100", lambda: self.nudge_rpm(-100), 60),
             button("+100", lambda: self.nudge_rpm(100), 60),
             self.direction, self.gearing, self.start, self.stop_button))
+
+    def build_servo(self, root):
+        self.servo_state = label(font_size=18)
+        self.servo_steps = label(font_size=16)
+        self.servo_motor = label(font_size=13, color=(0.6, 0.6, 0.6, 1))
+        root.add_widget(row(label("Servo", 90, font_size=20), self.servo_state, height=28))
+        root.add_widget(row(label("", 90), self.servo_steps, height=24))
+        root.add_widget(row(label("", 90), self.servo_motor, height=20))
+
+    def refresh_servo(self):
+        link = self.link
+        s = link.fw.servo()
+        sync = ",".join(str(i) for i in range(4) if s["sync"] >> i & 1) or "none"
+        self.servo_state.text = (
+            f"mode {s['mode']} ({MODES.get(s['mode'], '?')})   "
+            f"ENA {'ENABLED' if s['enabled'] else 'disabled'}   DIR {s['direction']:+d}   "
+            f"{s['speed']:+.0f} steps/s   sync inputs: {sync}")
+        self.servo_steps.text = (
+            f"requested {s['requested']}   emitted {s['emitted']}   backlog {s['backlog']}"
+            f"   index to go {s['to_go']}")
+        self.servo_motor.text = (
+            f"motor position {s['motor']} steps = STEP pulses counted, not a measured axis "
+            f"(no load, inertia or feedback).   Slipped {1000 * link.slipped:.0f} ms")
 
     # ── actions ─────────────────────────────────────────────────────
     def set_rpm(self):
@@ -309,6 +335,7 @@ class PanelApp(App):
         Window.bind(focus=self.focus_changed, on_minimize=self.cancel_holds,
                     on_hide=self.cancel_holds, on_key_down=self.key_down,
                     on_key_up=self.key_up)
+        self.link.restart_clock()
         self.timer = Clock.schedule_interval(lambda _: self.refresh(), 1 / 20)
         self.refresh()
         self.ready.set()
@@ -345,6 +372,7 @@ class PanelApp(App):
             axis_row.refresh()
         if link.machine.spindle:
             self.refresh_spindle()
+        self.refresh_servo()
         self.message_text.text = self.message
         self.history.text = "\n".join(list(link.log)[:HISTORY])
 

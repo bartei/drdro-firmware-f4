@@ -29,6 +29,9 @@ virtual board.
 
 | Function | Behavior |
 | --- | --- |
+| `void sim_origin(const int64_t *counts)` | Set the absolute encoder counts that later `sim_run` calls move from. |
+| `void sim_run(uint32_t ticks, const int64_t *counts)` | Advance firmware time, moving the four encoder counters evenly to `counts`. |
+| `void sim_servo(double *out)` | Servo registers and pins, in the order of `SERVO` in `link.py`. |
 | `void sim_init(void)` | Factory start with firmware defaults and empty encoder counters. Clears previously saved RAM settings. |
 | `void sim_set_scale(int index, int32_t position, int32_t speed)` | Supply raw position and speed (counts and counts/s). Indices start at zero. |
 | `int32_t sim_position(int index)` | Read position, including firmware protocol writes. |
@@ -41,12 +44,23 @@ settings. The bootloader and alternate firmware images are outside this
 simulation. Their genuine acknowledgements are returned, then the library
 stops answering until sim_init is called.
 
-Encoder counts and speeds are supplied by the caller. The step ISR and
-periodic speed/enable tasks presently do not run. Servo step counters
-therefore remain zero. Following error samples genuine encoder counts
-and the step counter through the firmware monitor on encoder injection and
-command processing. Hardware filtering, motor mechanics and actual pulse
-timing are outside this model.
+The library runs the selected tree's `Ramps.c`. `sim_run` advances it one TIM9
+period (10 us) at a time: it moves the encoder counters, calls the real
+`SynchroRefreshTimerIsr` and resumes the firmware's tasks when their `osDelay`
+has elapsed. The tasks are coroutines, so their loops and locals are the
+firmware's. Startup follows `main.c`. A command that waits for the step ISR
+(`row engage`, `row cancel`, `set servo.mode 0`, `load`) lets time run while it
+waits. `sim_servo` reports the servo registers and the STEP, DIR and ENA pins;
+the motor position is counted from those pins only.
+
+`sim_set_scale` still writes a position and speed directly, for protocol tests.
+The speed task replaces the speed on its next run.
+
+Not modelled: interrupt latency, preemption between tasks, pulse width, DIR
+setup time, hardware filtering, and motor mechanics. On firmware that starts
+TIM9 with a zero step period the adapter counts as ARM would until the speed
+task sets it. Statics added to `Ramps.c` or `Protocol.c` survive the simulated
+reset unless the adapter clears them.
 
 ## Verification
 
