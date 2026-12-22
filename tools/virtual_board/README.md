@@ -17,7 +17,8 @@ the Pi app, or pressing Ctrl-C, ends the run.
 `--pi` copies `dro/` to a temporary folder with its own HOME and config.ini,
 preset for the machine, and refuses to start if Python would import `dro` from
 anywhere else. The checkout and your settings are not touched. Changes made in
-that DRO are lost on exit.
+that DRO are lost on exit. Sample drawings in the checkout
+(`tests/fixtures/dxf/*.dxf`) are copied to `~/dxf-samples` of that HOME.
 
 | Preset | Input 0 | Input 1 | Input 2 | Input 3 |
 | --- | --- | --- | --- | --- |

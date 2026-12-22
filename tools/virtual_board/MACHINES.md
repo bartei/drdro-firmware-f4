@@ -177,3 +177,10 @@ and the panel shows 400 steps emitted.
 **R**, set **Des.Speed** to `200`, press **Start**, wait, then **Stop**.
 *Position* equals the panel's emitted steps divided by 400. The DRO changes mode
 only once the servo has stopped.
+
+## Drawings to import
+
+If the Pi checkout has sample drawings (`tests/fixtures/dxf/*.dxf`), the
+temporary HOME holds copies in `dxf-samples/`. In the Plot view press **Open
+DXF** and open that folder. `11_5spot.dxf` does not say which units it uses; the
+import asks.

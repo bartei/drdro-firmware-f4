@@ -34,6 +34,12 @@ def prepare_pi(machine, source, folder, port, blank=False):
     if not (source / "dro" / "main.py").is_file():
         raise ValueError(f"Expected a Pi checkout containing dro/main.py in {source}")
     shutil.copytree(source / "dro", folder / "dro", ignore=shutil.ignore_patterns("__pycache__"))
+    # The temporary HOME is empty; give the DXF import something to open.
+    drawings = sorted((source / "tests" / "fixtures" / "dxf").glob("*.dxf"))
+    if drawings:
+        (folder / "dxf-samples").mkdir()
+        for drawing in drawings:
+            shutil.copy(drawing, folder / "dxf-samples")
     # Blank leaves everything at the app's defaults, which means a serial link; point
     # it at a port that does not exist so it cannot reach a real board meanwhile.
     (folder / "config.ini").write_text(

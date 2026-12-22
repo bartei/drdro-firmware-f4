@@ -338,6 +338,25 @@ class Launch(unittest.TestCase):
                                  [names.index("S"), names.index("Z"), 0])
                 self.assertIn("tcp_port=4321", (folder / "config.ini").read_text())
 
+    def test_pi_profile_dxf_samples(self):
+        with TemporaryDirectory() as tmp:
+            source = Path(tmp) / "source"
+            (source / "dro").mkdir(parents=True)
+            (source / "dro" / "main.py").write_text("")
+            without = Path(tmp) / "without"
+            without.mkdir()
+            prepare_pi(Machine("mill"), source, without, 4321)
+            self.assertFalse((without / "dxf-samples").exists())
+            fixtures = source / "tests" / "fixtures" / "dxf"
+            fixtures.mkdir(parents=True)
+            (fixtures / "part.dxf").write_text("0\nEOF\n")
+            (fixtures / "part.LICENSE").write_text("")
+            for blank in (False, True):
+                folder = Path(tmp) / f"with{blank}"
+                folder.mkdir()
+                prepare_pi(Machine("mill"), source, folder, 4321, blank)
+                self.assertEqual([p.name for p in (folder / "dxf-samples").iterdir()], ["part.dxf"])
+
     def cli(self, script, *extra):
         with TemporaryDirectory() as tmp:
             path = Path(tmp) / "s.txt"
