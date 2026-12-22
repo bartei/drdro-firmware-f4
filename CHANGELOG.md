@@ -2,6 +2,19 @@
 
 <!-- version list -->
 
+## v0.7.2 (2026-12-22)
+
+### Bug Fixes
+
+- **motion**: Initialize servo pulse cadence before TIM9 starts
+  ([`bfbfd9d`](https://github.com/bartei/drdro-firmware-f4/commit/bfbfd9d109dfbe6cd722d04236a95770194c6bba))
+
+### Chores
+
+- **build**: Bump ststm32 platform to 20.0.0
+  ([`4b3ecb9`](https://github.com/bartei/drdro-firmware-f4/commit/4b3ecb9c378fed888ce0b846a4b8db09245827c1))
+
+
 ## v0.7.1 (2026-08-17)
 
 
