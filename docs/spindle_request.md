@@ -6,8 +6,8 @@ feature: the default firmware records the request and drives no pin.
 The hard part is not turning an output on. It is never turning it on by
 accident: after a stop, a reboot, a reconnect or a repeated line.
 
-**Invariant:** the output turns on only when a `spindle start` line arrives while
-no stop is held.
+**Invariant:** the output turns on only when a fresh `spindle start` line arrives
+while no stop is held.
 
 ## Wire contract
 
@@ -16,7 +16,7 @@ Framing, checksum and `crc=` line are those of [protocol_design.md](protocol_des
 | Command | Effect | Reply body |
 |---|---|---|
 | `spindle` | none (read) | status |
-| `spindle start` | request on, unless a stop is held | status, or `error=stop held` |
+| `spindle start` | request on, unless a stop is held or the line is stale | status, `error=stop held` or `error=stale line` |
 | `spindle stop` | request off, stop held | status |
 | `spindle release` | clears the held stop; request stays off | status |
 
@@ -51,6 +51,14 @@ A rejected `spindle stop` does not stop. Check the reply.
 - `spindle.run` is what was commanded, not proof of rotation. Read rotation from
   `scales.speed` for whichever scale is on the spindle. The firmware does not
   know which one that is.
+- A `spindle start` is **stale** if more than `SPINDLE_START_MAX_GAP_MS`
+  (1000 ms, `Spindle.h`) passed between any two of its bytes, terminator
+  included. It answers `error=stale line` and changes nothing. Without this, a
+  start left unterminated in the receive buffer would run whenever a newline
+  arrived. Silence before the first byte does not count. The cost: typing it by
+  hand with a pause over a second is refused, so type it again.
+- Only `spindle start` is checked. A stale `stop`, `release` or any other command
+  runs as before.
 - A held stop outranks a start. In `SpindleStep()`, events given together resolve
   as stop, then release, then start; a discarded start is not queued.
 - An empty line repeats the last command, **except** after `spindle start`, where
@@ -65,9 +73,10 @@ A rejected `spindle stop` does not stop. Check the reply.
 
 - Send `spindle start` only for a fresh operator action. Never from reconnect,
   profile restore or a retry after a lost reply; read `spindle` instead.
-- On connect, send `spindle stop` first, not a bare newline, and repeat it until
-  the reply shows `spindle.stop=1`. An unterminated `spindle start` left in the
-  receive buffer would otherwise run when the newline arrives.
+- Send `spindle start` as one write, so no gap opens inside it.
+- On connect, send `spindle stop` first and repeat it until the reply shows
+  `spindle.stop=1`. Leftover bytes in the receive buffer join the first line sent,
+  which is then rejected as a whole.
 - Repeat `spindle stop` until it is acknowledged. The link is half duplex: bytes
   sent while the board is replying are dropped. **A serial stop is not an
   emergency stop.**
@@ -106,7 +115,8 @@ Trigger on any PA4 edge and keep capturing through each step.
 | 10 | `reset` while high | falls, stays low after reboot |
 | 11 | `spindle start`, then `update`; `reset` to return | falls, stays low |
 | 12 | `spindle start`, press the reset button | falls, stays low |
-| 13 | Type `spindle start` without Enter, send `spindle stop` | stays low |
+| 13 | Send `spindle release`, then `spindle start` with no newline; wait 5 s; send `\n` | stays low, `error=stale line` |
+| 14 | `spindle start` sent normally | one rising edge |
 
 Record the delay from the last request byte to each edge. Afterwards, flash the
 default build again and confirm PA4 stays low through step 3.

@@ -20,6 +20,12 @@
 #define SPINDLE_EV_STOP    0x2U   /* drop the request and hold the stop */
 #define SPINDLE_EV_RELEASE 0x4U   /* clear the held stop; never starts   */
 
+/* A `spindle start` line with a longer silence than this between any two of its
+ * bytes, terminator included, is refused: an unterminated start left in the
+ * receive buffer must not run when a newline turns up later. Short enough to
+ * catch a reconnect, long enough to type the command by hand. */
+#define SPINDLE_START_MAX_GAP_MS 1000U
+
 typedef struct {
   bool run;        /* commanded output, not proof of rotation */
   bool stopHeld;

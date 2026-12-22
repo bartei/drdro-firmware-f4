@@ -42,6 +42,13 @@ static char    sReady[PROTOCOL_LINE_MAX + 1];  /* last completed line           
 static volatile uint8_t sReadyFlag = 0;
 static char    sLast[PROTOCOL_LINE_MAX + 1];   /* previous command (for repeat)   */
 
+/* Staleness of the buffered line, consulted only by `spindle start`. Tick
+ * differences are unsigned, so they survive HAL_GetTick() wrapping. */
+static uint32_t sByteTick;                     /* arrival of the last byte        */
+static uint8_t  sLineStale;                    /* in-progress line had a long gap */
+static uint8_t  sReadyStale;                   /* ...same, for sReady             */
+static uint8_t  sStale;                        /* ...same, for the line running   */
+
 /* ---- checksum (XOR-8, hex) — isolated so it can become CRC-8/16 later ---- */
 static uint8_t protoCksum(const char *buf, int len) {
   uint8_t c = 0;
@@ -233,6 +240,7 @@ static void cmdSpindle(int argc, char **argv) {
     /* An empty line repeats the last command. A start must never be repeated:
      * a stray newline after a reconnect would replay it. */
     if (ev == SPINDLE_EV_START) sLast[0] = '\0';
+    if (ev == SPINDLE_EV_START && sStale) { respError("stale line"); return; }
     if (!SpindleRequest(ev)) { respError("stop held"); return; }
   }
   respKV("spindle.run",    SpindleState()->run      ? "1" : "0");
@@ -348,10 +356,16 @@ void ProtocolProcessLine(char *line) {
 
 /* ---- RX byte feed (ISR-safe: no blocking, emits nothing) ----------------- */
 void ProtocolFeedByte(uint8_t b) {
+  uint32_t now = HAL_GetTick();
+  if (sLen == 0)                                        sLineStale = 0;
+  else if (now - sByteTick > SPINDLE_START_MAX_GAP_MS)  sLineStale = 1;
+  sByteTick = now;
+
   if (b == '\r' || b == '\n') {
     if (sLen > 0) {                           /* finalize a content line          */
       sLine[sLen] = '\0';
       memcpy(sReady, sLine, sLen + 1);
+      sReadyStale = sLineStale;
       sReadyFlag = 1;
       sLen = 0;
       sPendEOL = (char)b;
@@ -359,6 +373,7 @@ void ProtocolFeedByte(uint8_t b) {
       sPendEOL = 0;                           /* swallow the 2nd half of \r\n      */
     } else {                                  /* deliberate empty line → repeat    */
       sReady[0] = '\0';
+      sReadyStale = 0;
       sReadyFlag = 1;
       sPendEOL = 0;
     }
@@ -374,7 +389,9 @@ void ProtocolService(void) {
   if (!sReadyFlag) return;
   sReadyFlag = 0;
   sTxActive = 1;                       /* ignore self-echo during the response   */
+  sStale = sReadyStale;
   ProtocolProcessLine(sReady);
+  sStale = 0;                          /* direct ProtocolProcessLine() calls are fresh */
   sTxActive = 0;
   sRxLines++;                          /* command processed → blink the LED       */
 
@@ -409,7 +426,7 @@ static void protocolTask(void *arg) {
 void ProtocolStart(UART_HandleTypeDef *huart, rampsSharedData_t *shared) {
   sUart = huart;
   sShared = shared;
-  sLen = 0; sPendEOL = 0; sReadyFlag = 0; sTxActive = 0; sRxLines = 0;
+  sLen = 0; sPendEOL = 0; sReadyFlag = 0; sStale = 0; sResetPending = 0; sTxActive = 0; sRxLines = 0;
   sLine[0] = '\0'; sReady[0] = '\0'; sLast[0] = '\0';
   SpindleInit();                       /* boot: run request off */
   sTask = osThreadNew(protocolTask, NULL, &kProtoTaskAttr);

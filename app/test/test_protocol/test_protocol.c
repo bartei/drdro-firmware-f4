@@ -21,6 +21,9 @@ uint8_t SettingsActiveBank(void)                 { return 0; }
 static int bootLevel = -1;                                /* spindle output at the jump */
 void    EnterBootloader(void) { bootLevel = SpindleOutputLevel(); }  /* HW jump; stubbed */
 
+static uint32_t tick;                                     /* mock millisecond clock */
+uint32_t HAL_GetTick(void) { return tick; }
+
 /* ---- Scales stub (encoder filter reprogram; captured for assertions) ----- */
 static TIM_HandleTypeDef *filtHandle; static uint16_t filtValue; static int filtCalls;
 void setScaleFilter(TIM_HandleTypeDef *t, uint16_t f) { filtHandle = t; filtValue = f; filtCalls++; }
@@ -38,7 +41,7 @@ static rampsSharedData_t shared;
 static UART_HandleTypeDef huart;
 
 void setUp(void)    { memset(&shared, 0, sizeof(shared)); ProtocolStart(&huart, &shared); capReset();
-                      filtHandle = NULL; filtValue = 0; filtCalls = 0; bootLevel = -1; }
+                      filtHandle = NULL; filtValue = 0; filtCalls = 0; bootLevel = -1; tick = 0; }
 void tearDown(void) {}
 
 /* run a (mutable) command line through the parser */
@@ -461,6 +464,65 @@ static void test_spindle_off_before_bootloader_jump(void) {
   }
 }
 
+/* ---- spindle run request: stale start ------------------------------------ */
+/* Receive `bytes` in one burst, `gap` ms after whatever came before. */
+static void rx(uint32_t gap, const char *bytes) {
+  tick += gap;
+  for (const char *p = bytes; *p; ++p) { ProtocolFeedByte((uint8_t)*p); ProtocolService(); }
+}
+#define GAP SPINDLE_START_MAX_GAP_MS
+static void expectStale(void) {
+  TEST_ASSERT_EQUAL_STRING_LEN("error=stale line\ncrc=", cap, 21);
+  TEST_ASSERT_FALSE(SpindleState()->run);
+  TEST_ASSERT_FALSE(SpindleOutputLevel());
+  capReset();
+}
+static void test_spindle_late_newline_never_starts(void) {
+  rx(0, "spindle start");
+  rx(GAP + 1, "\n");
+  expectStale();
+  rx(0, "\n");                                            /* nor on a repeat */
+  TEST_ASSERT_EQUAL_STRING_LEN("error=no previous command\n", cap, 26);
+  capReset();
+  rx(0, "spindle start\n");                               /* a fresh one works */
+  TEST_ASSERT_TRUE(SpindleOutputLevel());
+}
+static void test_spindle_gap_inside_line_never_starts(void) {
+  rx(0, "spindle sta");           rx(GAP + 1, "rt\n");    expectStale();
+  rx(0, "  ");                    rx(GAP + 1, "spindle start\r\n"); expectStale();
+  rx(0, "spindle start");         rx(GAP + 1, " ");       rx(0, "\r"); expectStale();
+  rx(0, "spindle start*");        rx(3600000, "\n");
+  TEST_ASSERT_FALSE(SpindleOutputLevel());
+}
+static void test_spindle_prompt_start_accepted(void) {
+  for (const char *p = "spindle start\n"; *p; ++p) { char c[2] = { *p, 0 }; rx(GAP, c); }
+  TEST_ASSERT_NULL(strstr(cap, "error="));                /* typed, at the limit */
+  TEST_ASSERT_TRUE(SpindleOutputLevel());
+  rx(0, "spindle stop\n"); rx(0, "spindle release\n");
+  rx(10 * GAP, "spindle start\n");                        /* idle before a line is fine */
+  TEST_ASSERT_TRUE(SpindleOutputLevel());
+}
+static void test_spindle_stale_check_survives_tick_wrap(void) {
+  tick = UINT32_MAX - 5;
+  rx(0, "spindle st");  rx(20, "art\n");                  /* wraps, 20 ms gap */
+  TEST_ASSERT_TRUE(SpindleOutputLevel());
+  rx(0, "spindle stop\n"); rx(0, "spindle release\n");
+  capReset();
+  tick = UINT32_MAX - 5;
+  rx(0, "spindle start");  rx(GAP + 1, "\n");             /* wraps, stale */
+  expectStale();
+}
+static void test_spindle_staleness_applies_only_to_start(void) {
+  rx(0, "spindle start\n");
+  rx(0, "spindle stop");  rx(3600000, "\n");              /* a stale stop still stops */
+  TEST_ASSERT_FALSE(SpindleOutputLevel());
+  TEST_ASSERT_TRUE(SpindleState()->stopHeld);
+  rx(0, "spindle rel");   rx(GAP + 1, "ease\n");
+  TEST_ASSERT_FALSE(SpindleState()->stopHeld);
+  rx(0, "set servo.max 50"); rx(GAP + 1, "\n");
+  TEST_ASSERT_EQUAL_FLOAT(50.0f, shared.servo.maxSpeed);
+}
+
 int main(void) {
   UNITY_BEGIN();
   RUN_TEST(test_version);
@@ -512,5 +574,10 @@ int main(void) {
   RUN_TEST(test_spindle_rejected_commands);
   RUN_TEST(test_spindle_persistence_commands_leave_it_alone);
   RUN_TEST(test_spindle_off_before_bootloader_jump);
+  RUN_TEST(test_spindle_late_newline_never_starts);
+  RUN_TEST(test_spindle_gap_inside_line_never_starts);
+  RUN_TEST(test_spindle_prompt_start_accepted);
+  RUN_TEST(test_spindle_stale_check_survives_tick_wrap);
+  RUN_TEST(test_spindle_staleness_applies_only_to_start);
   return UNITY_END();
 }

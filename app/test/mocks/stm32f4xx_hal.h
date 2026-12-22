@@ -32,6 +32,9 @@ HAL_UART_Receive_IT(UART_HandleTypeDef *h, uint8_t *d, uint16_t n) {
   return HAL_OK;
 }
 
+/* Test hook: the millisecond tick, defined by the test. */
+uint32_t HAL_GetTick(void);
+
 /* CMSIS core: no-op on host (the `update` reset path is hardware-only). */
 static inline void NVIC_SystemReset(void) { }
 
