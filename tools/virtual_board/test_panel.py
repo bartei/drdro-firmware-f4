@@ -260,6 +260,16 @@ class Panel(unittest.IsolatedAsyncioTestCase):
         await asyncio.sleep(0.8)
         self.assertIn("polls 500 ", self.app.link_text.text)
 
+    async def test_servo_readout(self):
+        await self.open()
+        self.assertIn("mode 0 (off)", self.app.servo_state.text)
+        self.firmware.feed(b"set servo.jog 200\r")
+        self.firmware.feed(b"set servo.mode 2\r")
+        await asyncio.sleep(0.8)
+        self.assertIn("mode 2 (jog)   ENA ENABLED   DIR +1", self.app.servo_state.text)
+        self.assertRegex(self.app.servo_steps.text, r"requested [1-9]\d*   emitted [1-9]")
+        self.assertIn("counted, not a measured axis", self.app.servo_motor.text)
+
     async def test_lathe_without_spindle(self):
         await self.open("lathe", spindle=False)
         self.assertEqual([(r.axis.name, r.axis.index) for r in self.app.axis_rows],

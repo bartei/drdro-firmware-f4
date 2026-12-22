@@ -75,6 +75,48 @@ class PiGui(unittest.TestCase):
         self.assertEqual(seen["ratios"][3][2:], [True, 3600])
         return axes
 
+    def test_servo(self):
+        """Sync, index, jog and ENA from the Pi, pulsed by the firmware's ISR."""
+        with TemporaryDirectory() as tmp:
+            home = Path(tmp) / "home"
+            home.mkdir()
+            out = Path(os.environ.get("DRO_SHOTS", tmp)).resolve() / "servo"
+            out.mkdir(parents=True, exist_ok=True)
+            env = {key: value for key, value in os.environ.items()
+                   if not key.startswith(("KIVY_", "KCFG_")) or key == "KIVY_AUDIO"}
+            env.update(HOME=str(home), PROBE_OUT=str(out))
+            script = Path(tmp) / "s.txt"
+            script.write_text(f"start\nwait 5\nshot {out / 'panel.png'}\n")
+            result = subprocess.run(
+                [sys.executable, "-m", "tools.virtual_board", "mill", "--port", "0", "--panel",
+                 "--trace", "--rpm", "60", "--pi", str(Path(PI).resolve()),
+                 "--pi-script", str(HERE / "pi_servo_probe.py"), "--script", str(script)],
+                cwd=ROOT, env=env, capture_output=True, text=True, timeout=90)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            (out / "trace.log").write_text(result.stdout)
+            seen = json.loads((out / "servo.json").read_text())
+        start, sync, off = seen["start"], seen["sync"], seen["sync-off"]
+        self.assertEqual((start["pos"], start["mode"]), (0, 0))
+        # The firmware enables the drive for sync and the Pi adopts it.
+        self.assertEqual((sync["mode"], sync["shown_mode"]), (1, 1))
+        self.assertGreater(sync["pos"], 300)
+        self.assertLess(sync["desired"] - sync["pos"], 20)
+        self.assertEqual(off["pos"], off["desired"])
+        move = seen["indexed"]["desired"] - off["desired"]
+        self.assertEqual((move, seen["indexed"]["to_go"]), (81, 0))   # a quarter turn
+        self.assertEqual(seen["indexed"]["pos"], seen["indexed"]["desired"])
+        self.assertEqual(seen["jogging"]["mode"], 2)
+        self.assertGreater(seen["jogging"]["pos"], seen["indexed"]["pos"] + 100)
+        released = seen["jog-released"]
+        self.assertEqual(released["pos"], released["desired"])
+        self.assertEqual((seen["disabled"]["mode"], seen["disabled"]["shown_mode"]), (0, 0))
+        self.assertEqual(seen["still"]["pos"], seen["disabled"]["pos"])
+        self.assertEqual(seen["still"]["shown_position"], seen["still"]["pos"])
+        summary = [line for line in result.stdout.splitlines() if line.startswith("servo mode")][-1]
+        final = dict(word.split("=") for word in summary.split()[1:])
+        self.assertEqual((final["ena"], final["mode"]), ("off", "off"))
+        self.assertEqual(int(final["pulses"]), seen["still"]["pos"])   # counted on the pins
+
     def test_mill(self):
         self.check_spindle_preset("mill", ["X", "Y", "Z", "S"])
 
