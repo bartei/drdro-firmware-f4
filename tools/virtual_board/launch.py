@@ -39,7 +39,9 @@ def prepare_pi(machine, source, folder, port):
 
     save("FormatsDispatcher-0", hide_mouse_cursor=False, volume=0, metric_speed_unit="mm/sec")
     if machine.spindle:
-        save("Els-0", spindle_axis_index=len(machine.axes), z_axis_index=len(machine.axes)-1, x_axis_index=0)
+        names = [axis.name for axis in machine.axes]
+        save("Els-0", spindle_axis_index=len(names), z_axis_index=names.index("Z"),
+             x_axis_index=names.index("X"))
     for row, axis in enumerate(machine.channels):
         i = axis.index
         rotary = axis is machine.spindle

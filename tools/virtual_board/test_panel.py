@@ -156,7 +156,7 @@ class Panel(unittest.IsolatedAsyncioTestCase):
     async def test_lathe_without_spindle(self):
         await self.open("lathe", spindle=False)
         self.assertEqual([(r.axis.name, r.axis.index) for r in self.app.axis_rows],
-                         [("X", 0), ("Z", 1)])
+                         [("X", 0), ("Z", 1), ("T", 2)])
         self.assertFalse(hasattr(self.app, "spindle_text"))
 
 

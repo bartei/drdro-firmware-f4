@@ -92,8 +92,8 @@ class Machine:
         if preset == "mill":
             self.axes = [Axis("X", 0), Axis("Y", 1), Axis("Z", 2)]
         elif preset == "lathe":
-            self.axes = [Axis("X", 0), Axis("Z", 1)]
-            # Input 2 is reserved for a future cross-slide. S always uses input 3.
+            # X is the cross slide, Z the carriage, T the tailstock.
+            self.axes = [Axis("X", 0), Axis("Z", 1), Axis("T", 2)]
         else:
             raise ValueError("Unknown preset")
         self.spindle = Spindle(rpm, ramp, gear) if spindle else None

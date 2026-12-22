@@ -144,9 +144,6 @@ class PanelApp(App):
         for axis in machine.axes:
             self.axis_rows.append(AxisRow(self, axis))
             root.add_widget(self.axis_rows[-1].widget)
-        if machine.preset == "lathe":
-            root.add_widget(row(label("input 2 is left undefined for a future cross-slide",
-                                      color=(0.6, 0.6, 0.6, 1), font_size=13), height=22))
         root.add_widget(row(
             label("Step (mm)", 80), *self.choices("step", STEPS),
             label("Hold (mm/s)", 110, "right"), *self.choices("speed", SPEEDS), height=36))

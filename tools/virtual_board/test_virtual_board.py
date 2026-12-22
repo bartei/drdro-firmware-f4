@@ -71,8 +71,8 @@ class SpindleModel(unittest.TestCase):
     def test_presets(self):
         names = lambda machine: [(c.name, c.index) for c in machine.channels]
         self.assertEqual(names(Machine("mill")), [("X", 0), ("Y", 1), ("Z", 2), ("S", 3)])
-        self.assertEqual(names(Machine("lathe")), [("X", 0), ("Z", 1), ("S", 3)])
-        self.assertEqual(names(Machine("lathe", spindle=False)), [("X", 0), ("Z", 1)])
+        self.assertEqual(names(Machine("lathe")), [("X", 0), ("Z", 1), ("T", 2), ("S", 3)])
+        self.assertEqual(names(Machine("lathe", spindle=False)), [("X", 0), ("Z", 1), ("T", 2)])
 
     def test_held_axis_stops_at_the_limit(self):
         axis = Machine("mill").axes[0]
@@ -301,6 +301,13 @@ class Scenarios(unittest.IsolatedAsyncioTestCase):
             await self.play("\n".join(lines + ["quit"]), preset)
             self.assertEqual(self.link.machine.axes[0].position, 0)
 
+    async def test_tailstock(self):
+        await self.play("t 40\nquit\n", "lathe")
+        self.link.tick()
+        self.assertEqual(self.link.raw(self.link.machine.axes[2]), 40000)
+        with self.assertRaisesRegex(ValueError, "line 1 is invalid"):
+            await self.play("t 1\nquit\n")
+
     async def test_bad_lines_name_the_line(self):
         for text, kwargs in [("y 1", {"preset": "lathe"}), ("start", {"follow": True}),
                              ("start", {"spindle": False}), ("rpm 7000", {}), ("x nan", {}),
@@ -315,7 +322,7 @@ class Launch(unittest.TestCase):
             source = Path(tmp) / "source"
             (source / "dro").mkdir(parents=True)
             (source / "dro" / "main.py").write_text("")
-            for preset, names in (("mill", "XYZS"), ("lathe", "XZS")):
+            for preset, names in (("mill", "XYZS"), ("lathe", "XZTS")):
                 folder = Path(tmp) / preset
                 folder.mkdir()
                 machine = Machine(preset)
@@ -326,7 +333,9 @@ class Launch(unittest.TestCase):
                 self.assertEqual(axes, sorted(names))
                 self.assertEqual(load("CoordBar-0")["ratioDen"], 1000)
                 self.assertEqual(load("CoordBar-3")["encoder_ppr"], 3600)
-                self.assertEqual(load("Els-0")["spindle_axis_index"], len(names) - 1)
+                els = load("Els-0")
+                self.assertEqual([els[f"{role}_axis_index"] for role in ("spindle", "z", "x")],
+                                 [names.index("S"), names.index("Z"), 0])
                 self.assertIn("tcp_port=4321", (folder / "config.ini").read_text())
 
     def cli(self, script, *extra):

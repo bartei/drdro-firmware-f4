@@ -38,7 +38,8 @@ class PiGui(unittest.TestCase):
             env = dict(os.environ, HOME=str(home), PROBE_OUT=str(out))
             env.pop("KIVY_HOME", None)
             script = Path(tmp) / "s.txt"
-            script.write_text((HERE / "screenshots.txt").read_text()
+            tailstock = "t 40\n" if preset == "lathe" else ""
+            script.write_text(tailstock + (HERE / "screenshots.txt").read_text()
                               .replace("panel.png", str(out / "panel.png")))
             result = subprocess.run(
                 [sys.executable, "-m", "tools.virtual_board", preset, "--port", "0", "--panel",
@@ -65,17 +66,19 @@ class PiGui(unittest.TestCase):
 
     def check_spindle_preset(self, preset, names):
         seen, axes = self.check(preset, names)
-        self.assertEqual(seen["els"], [len(names) - 1, len(names) - 2, 0])
+        self.assertEqual(seen["els"], [names.index("S"), names.index("Z"), 0])
         self.assertAlmostEqual(axes["X"]["position"], 12.5)
         self.assertAlmostEqual(axes["Z"]["position"], -3.25)
         self.assertAlmostEqual(abs(axes["S"]["speed"]), 1200, delta=5)
         self.assertEqual(seen["ratios"][3][2:], [True, 3600])
+        return axes
 
     def test_mill(self):
         self.check_spindle_preset("mill", ["X", "Y", "Z", "S"])
 
     def test_lathe(self):
-        self.check_spindle_preset("lathe", ["X", "Z", "S"])
+        axes = self.check_spindle_preset("lathe", ["X", "Z", "T", "S"])
+        self.assertAlmostEqual(axes["T"]["position"], 40)
 
 
 if __name__ == "__main__":

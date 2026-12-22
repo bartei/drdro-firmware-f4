@@ -22,7 +22,7 @@ that DRO are lost on exit.
 | Preset | Input 0 | Input 1 | Input 2 | Input 3 |
 | --- | --- | --- | --- | --- |
 | `mill` | X | Y | Z | S |
-| `lathe` | X | Z | undefined, kept for a cross-slide | S |
+| `lathe` | X (cross slide) | Z (carriage) | T (tailstock) | S |
 
 `--no-spindle` omits S. Linear channels use 1000 counts/mm, S 3600 counts/rev.
 
