@@ -1,0 +1,57 @@
+"""Run a disposable copy of the Pi app, including its package-local config.ini."""
+from contextlib import contextmanager
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+
+def prepare_pi(machine, source, folder, port):
+    if not (source / "dro" / "main.py").is_file():
+        raise ValueError(f"Expected a Pi checkout containing dro/main.py in {source}")
+    shutil.copytree(source / "dro", folder / "dro", ignore=shutil.ignore_patterns("__pycache__"))
+    (folder / "config.ini").write_text(
+        f"[device]\ntransport=tcp\nhost=127.0.0.1\ntcp_port={port}\n"
+        "current_mode=4\nrefresh_hz=50\n"
+    )
+    settings = folder / ".config" / "drdro-software"
+    settings.mkdir(parents=True)
+
+    def save(name, **values):
+        # JSON is a YAML subset. The headless server needs no PyYAML dependency.
+        (settings / f"{name}.yaml").write_text(json.dumps(values))
+
+    save("FormatsDispatcher-0", hide_mouse_cursor=False, volume=0, metric_speed_unit="mm/sec")
+    if machine.spindle:
+        save("Els-0", spindle_axis_index=len(machine.axes), z_axis_index=len(machine.axes)-1, x_axis_index=0)
+    for row, axis in enumerate(machine.channels):
+        i = axis.index
+        rotary = axis is machine.spindle
+        save(f"CoordBar-{i}", inputIndex=i, ratioNum=1, spindleMode=rotary,
+             ratioDen=1 if rotary else axis.per_unit,
+             encoder_ppr=axis.per_turn if rotary else 1000)
+        save(f"Axis-{i}", axis_name=axis.name, axis_index=row, spindleMode=rotary,
+             transform_config={"transform_type": "identity", "contributions": [i]})
+
+
+@contextmanager
+def pi_app(machine, source, folder, port):
+    if source is None:
+        yield None
+        return
+    prepare_pi(machine, source, folder, port)
+    env = dict(os.environ, HOME=str(folder), KIVY_HOME=str(folder / ".kivy"),
+               XDG_CONFIG_HOME=str(folder / ".config"), PYTHONPATH=str(folder))
+    process = subprocess.Popen([sys.executable, "-m", "dro.main"], cwd=folder, env=env)
+    try:
+        yield process
+    finally:
+        if process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=4)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()

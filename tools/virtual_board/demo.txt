@@ -1,0 +1,13 @@
+# Mill or lathe, with local spindle control
+wait 3
+x 12.5
+z -3
+rpm 1200
+start
+wait 4
+backgear
+wait 4
+stop
+wait 2
+x 0
+z 0
