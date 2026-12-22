@@ -68,7 +68,7 @@ Run the adapter's standalone tests with the selected firmware source tree.
 
 ```sh
 python3 tools/virtual_board/native/test_adapter.py --firmware .
-# Add --live-sync, --follow and/or --spindle to assert the expected capabilities.
+# Add --live-sync, --follow, --spindle and/or --row to assert the expected capabilities.
 ```
 
 Verified against 3ee806d (upstream), ebca822 (live sync), 0ba9006
