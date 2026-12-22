@@ -32,6 +32,7 @@ line protocol over RS485, and later add firmware update over the same bus.
 | `settings` | — | Dump every configured variable. | all `key=value` lines + empty line |
 | `version` | — | Firmware version. | `version=<…>` + empty line |
 | `help` | — | List all commands. | one line per command + empty line |
+| `spindle` | `[start\|stop\|release]` | Spindle run request; see [spindle_request.md](spindle_request.md). | `spindle.run/stop/output` + empty line |
 | *(empty)* `\n` | — | Repeat the previous command (1-byte re-poll). | same as repeated command |
 
 `set`/`get` cover all configurable options. Extend = add a variable row or a command
