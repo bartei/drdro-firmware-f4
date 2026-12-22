@@ -45,7 +45,7 @@ that DRO are lost on exit.
   Actual RPM follows a linear ramp (`--ramp`, 600 RPM/s).
 - **Follow mode.** `--follow-spindle` disables Start/Stop: only the firmware
   spindle request turns S. After Stop and release it stays off until a new start.
-- **Link.** *Drop once* closes the socket and lets the DRO reconnect. *Unplug*
+- **Link.** The poll count updates once a second. *Drop once* closes the socket and lets the DRO reconnect. *Unplug*
   refuses connections until *Reconnect*. The board keeps its state through both.
   A very short drop may go unnoticed by the DRO; use Unplug to force it.
 - **Reset board** (press twice) restores factory settings and zeroes the

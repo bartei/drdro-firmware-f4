@@ -17,6 +17,7 @@ from kivy.uix.togglebutton import ToggleButton
 STEPS = (0.001, 0.01, 0.1, 1.0, 10.0)   # mm
 SPEEDS = (0.1, 1.0, 5.0, 25.0)          # mm/s while held
 HISTORY = 9
+POLL_COUNT_PERIOD = 1.0                 # s between updates of the displayed poll count
 
 LEFT, RIGHT, UP, DOWN, PAGEUP, PAGEDOWN = 276, 275, 273, 274, 280, 281
 
@@ -138,6 +139,7 @@ class PanelApp(App):
         self.step, self.speed = 0.1, 1.0
         self.message = ""
         self.reset_armed = 0.0
+        self.polls_shown, self.polls_time = 0, -math.inf
         self.axis_rows = []
         self.keys = {}       # jog keys held down: keycode -> (AxisRow, direction)
         self.blocked = set()  # keys cancelled while down; ignored until released
@@ -331,7 +333,11 @@ class PanelApp(App):
                 state += ", polling"
         if link.updating:
             state = "BOARD IN BOOTLOADER, reset it"
-        self.link_text.text = f"Link: {state}    polls {link.polls}  writes {link.writes}"
+        # Polls arrive 50 times a second; a number changing that fast cannot be read.
+        now = time.monotonic()
+        if now - self.polls_time >= POLL_COUNT_PERIOD:
+            self.polls_shown, self.polls_time = link.polls, now
+        self.link_text.text = f"Link: {state}    polls {self.polls_shown}  writes {link.writes}"
         self.plug.text = "Unplug" if link.online else "Reconnect"
         armed = time.monotonic() - self.reset_armed < 3
         self.reset.text = "Press again to reset" if armed else "Reset board"

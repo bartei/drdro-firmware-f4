@@ -247,6 +247,19 @@ class Panel(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.link.raw(x.axis), 0)
         self.assertIn("Board reset", self.app.history.text)
 
+    async def test_poll_count_updates_once_a_second(self):
+        await self.open()
+        self.app.polls_time = -float("inf")
+        self.link.polls = 5
+        self.app.refresh()
+        self.assertIn("polls 5 ", self.app.link_text.text)
+        self.link.polls, self.link.writes = 500, 2
+        await asyncio.sleep(0.5)                      # many refreshes, same number
+        self.assertIn("polls 5  writes 2", self.app.link_text.text)
+        self.assertEqual(self.link.polls, 500)        # counting itself is not throttled
+        await asyncio.sleep(0.8)
+        self.assertIn("polls 500 ", self.app.link_text.text)
+
     async def test_lathe_without_spindle(self):
         await self.open("lathe", spindle=False)
         self.assertEqual([(r.axis.name, r.axis.index) for r in self.app.axis_rows],
