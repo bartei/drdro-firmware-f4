@@ -23,6 +23,8 @@ def arguments(argv=None):
     parser.add_argument("--pi", type=Path, help="also launch an isolated copy of this Pi checkout")
     parser.add_argument("--pi-script", type=Path,
                         help="run this Python file inside the Pi copy instead of dro.main (tests)")
+    parser.add_argument("--pi-blank", action="store_true",
+                        help="start the Pi copy unconfigured, to practise entering MACHINES.md")
     parser.add_argument("--port", type=int, default=5555, help="localhost TCP port")
     parser.add_argument("--no-spindle", action="store_true", help="omit S from the panel and Pi profile")
     parser.add_argument("--rpm", type=float, default=1200, help="initial direct-drive setting")
@@ -37,8 +39,8 @@ def arguments(argv=None):
         parser.error("port must be in 0..65535")
     if not 0 <= args.rpm <= 6000 or not 0 < args.ramp <= 1e6 or not 1 <= args.gear <= 1000:
         parser.error("expected 0–6000 RPM, a positive ramp up to 1e6 and a gear ratio from 1 to 1000")
-    if args.pi_script and not args.pi:
-        parser.error("--pi-script requires --pi")
+    if (args.pi_script or args.pi_blank) and not args.pi:
+        parser.error("--pi-script and --pi-blank require --pi")
     return args
 
 
@@ -70,7 +72,11 @@ async def run(args):
         with TemporaryDirectory(prefix="drdro-sim-") as tmp:
             pi_folder = Path(tmp) / "pi"
             pi_folder.mkdir()
-            with pi_app(machine, args.pi, pi_folder, port, args.pi_script) as child:
+            if args.pi_blank:
+                print(f"Blank Pi settings: in Setup > Connection choose tcp, 127.0.0.1, {port}",
+                      flush=True)
+            with pi_app(machine, args.pi, pi_folder, port, args.pi_script,
+                        args.pi_blank) as child:
                 tasks = [asyncio.create_task(clock(child)),
                          asyncio.create_task(interrupted.wait())]
                 panel = window = None

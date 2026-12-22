@@ -8,6 +8,7 @@ DRO_SHOTS=dir keeps the screenshots and the probe's readings.
 import json
 import os
 from pathlib import Path
+import socket
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -73,6 +74,9 @@ class PiGui(unittest.TestCase):
         self.assertAlmostEqual(axes["Z"]["position"], -3.25)
         self.assertAlmostEqual(abs(axes["S"]["speed"]), 1200, delta=5)
         self.assertEqual(seen["ratios"][3][2:], [True, 3600])
+        # One encoder per machine counts backwards, and the DRO still reads true.
+        backwards = [names[i] for i, ratio in enumerate(seen["ratios"][:3]) if ratio[:2] == [-1, 1000]]
+        self.assertEqual(backwards, ["Y" if preset == "mill" else "X"])
         return axes
 
     def test_servo(self):
@@ -103,7 +107,7 @@ class PiGui(unittest.TestCase):
         self.assertLess(sync["desired"] - sync["pos"], 20)
         self.assertEqual(off["pos"], off["desired"])
         move = seen["indexed"]["desired"] - off["desired"]
-        self.assertEqual((move, seen["indexed"]["to_go"]), (81, 0))   # a quarter turn
+        self.assertEqual((move, seen["indexed"]["to_go"]), (400, 0))  # a quarter turn
         self.assertEqual(seen["indexed"]["pos"], seen["indexed"]["desired"])
         self.assertEqual(seen["jogging"]["mode"], 2)
         self.assertGreater(seen["jogging"]["pos"], seen["indexed"]["pos"] + 100)
@@ -116,6 +120,49 @@ class PiGui(unittest.TestCase):
         final = dict(word.split("=") for word in summary.split()[1:])
         self.assertEqual((final["ena"], final["mode"]), ("off", "off"))
         self.assertEqual(int(final["pulses"]), seen["still"]["pos"])   # counted on the pins
+
+    def follow_machines_doc(self, preset, parked):
+        """MACHINES.md, entered through the app's own controls on a blank copy."""
+        with socket.socket() as spare:          # the probe must know the port to type it
+            spare.bind(("127.0.0.1", 0))
+            port = spare.getsockname()[1]
+        with TemporaryDirectory() as tmp:
+            home = Path(tmp) / "home"
+            home.mkdir()
+            out = Path(os.environ.get("DRO_SHOTS", tmp)).resolve() / f"setup-{preset}"
+            out.mkdir(parents=True, exist_ok=True)
+            env = {key: value for key, value in os.environ.items()
+                   if not key.startswith(("KIVY_", "KCFG_")) or key == "KIVY_AUDIO"}
+            env.update(HOME=str(home), PROBE_OUT=str(out), PROBE_PRESET=preset,
+                       PROBE_PORT=str(port))
+            script = Path(tmp) / "s.txt"
+            script.write_text("".join(f"{axis} 1\n" for axis in parked) + "start\n")
+            result = subprocess.run(
+                [sys.executable, "-m", "tools.virtual_board", preset, "--port", str(port),
+                 "--panel", "--pi", str(Path(PI).resolve()), "--pi-blank",
+                 "--pi-script", str(HERE / "pi_setup_probe.py"), "--script", str(script)],
+                cwd=ROOT, env=env, capture_output=True, text=True, timeout=150)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertTrue((out / "setup.json").is_file(), result.stdout + result.stderr)
+            seen = json.loads((out / "setup.json").read_text())
+        self.assertEqual(seen["before"], {"axes": ["0", "1", "2", "3"], "connected": False})
+        for name in (axis.upper() for axis in parked):
+            self.assertAlmostEqual(seen["axes"][name]["position"], 1, msg=name)
+        self.assertAlmostEqual(abs(seen["axes"]["S"]["speed"]), 1200, delta=5)
+        self.assertEqual(seen["els"][0], 3)
+        self.assertEqual(seen["board_values"], [720, 120])
+        return seen["servo"]
+
+    def test_machines_doc_mill(self):
+        servo = self.follow_machines_doc("mill", "xyz")
+        self.assertEqual((servo["ratio"], servo["steps"]), ([9, 40], 400))
+        self.assertAlmostEqual(servo["position"], 90)
+
+    def test_machines_doc_lathe(self):
+        servo = self.follow_machines_doc("lathe", "xzt")
+        self.assertEqual(servo["ratio"], [1, 400])
+        self.assertGreater(servo["steps"], 100)
+        self.assertAlmostEqual(servo["position"], servo["steps"] / 400)
 
     def test_mill(self):
         self.check_spindle_preset("mill", ["X", "Y", "Z", "S"])

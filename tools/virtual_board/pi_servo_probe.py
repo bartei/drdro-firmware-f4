@@ -8,6 +8,8 @@ import asyncio
 import json
 import os
 from pathlib import Path
+import sys
+import traceback
 
 from dro.app import MainApp
 from dro.components.home.jogbar import JogBar
@@ -54,7 +56,7 @@ async def drive(app):
     await note("start")
 
     spindle = app.get_spindle_axis()                              # ELS-style sync
-    spindle.set_sync_ratio(360, 1)
+    spindle.set_sync_ratio(90, 1)
     spindle.toggle_sync(app.axes)
     await asyncio.sleep(2)
     await note("sync")
@@ -64,12 +66,14 @@ async def drive(app):
 
     servo.divisions = 4
     servo.go_next()                                               # indexing move
-    await asyncio.sleep(3)
+    await asyncio.sleep(5)
     await note("indexed")
 
-    app.set_mode(3)                                               # jog bar
-    await asyncio.sleep(0.5)
-    jog = find(app.manager, JogBar)
+    app.set_mode(3)                                  # the bar swaps once the servo stops
+    for _ in range(100):
+        await asyncio.sleep(0.1)
+        if (jog := find(app.manager, JogBar)):
+            break
     jog.desired_speed = 200
     jog.enable_jog = True
     await asyncio.sleep(2)
@@ -85,12 +89,27 @@ async def drive(app):
     await asyncio.sleep(0.5)
     await note("still")
     (OUT / "servo.json").write_text(json.dumps(stages, indent=1))
-    app.stop()
+    finish()
+
+
+def finish():
+    # Not app.stop(): a label redraw still queued then can crash Kivy on the way out.
+    sys.stdout.flush()
+    os._exit(0)
+
+
+async def run_probe(app):
+    try:
+        await drive(app)
+    except Exception:
+        traceback.print_exc()               # or the app would sit until the timeout
+        sys.stderr.flush()
+        finish()
 
 
 class Probe(MainApp):
     def on_start(self):
-        self.probe = asyncio.get_running_loop().create_task(drive(self))
+        self.probe = asyncio.get_running_loop().create_task(run_probe(self))
 
 
 asyncio.run(Probe().async_run())

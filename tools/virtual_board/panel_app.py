@@ -118,7 +118,8 @@ class AxisRow:
 
     def refresh(self):
         self.value.text = f"{self.axis.position:+.3f}"
-        self.counts.text = f"mm    raw {self.app.link.raw(self.axis)}"
+        note = "\nencoder reversed" if self.axis.reversed else ""
+        self.counts.text = f"mm    raw {self.app.link.raw(self.axis)}{note}"
 
 
 class Root(BoxLayout):

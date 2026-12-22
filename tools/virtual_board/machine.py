@@ -16,16 +16,21 @@ class Axis:
     index: int
     per_unit: int = 1000
     unit: str = "mm"
-    position: float = 0.0
+    position: float = 0.0       # true machine position, whichever way the encoder counts
     rate: float = 0.0
+    reversed: bool = False      # encoder counts down as the position goes up
+
+    @property
+    def sign(self):
+        return -1 if self.reversed else 1
 
     @property
     def counts(self):
-        return round(self.position * self.per_unit)
+        return self.sign * round(self.position * self.per_unit)
 
     @property
     def speed(self):
-        return round(self.rate * self.per_unit)
+        return self.sign * round(self.rate * self.per_unit)
 
     def move_to(self, value):
         if not math.isfinite(value) or abs(value) > LIMIT:
@@ -90,10 +95,10 @@ class Machine:
     def __init__(self, preset, *, spindle=True, rpm=1200, ramp=600, gear=6):
         self.preset = preset
         if preset == "mill":
-            self.axes = [Axis("X", 0), Axis("Y", 1), Axis("Z", 2)]
+            self.axes = [Axis("X", 0), Axis("Y", 1, reversed=True), Axis("Z", 2)]
         elif preset == "lathe":
             # X is the cross slide, Z the carriage, T the tailstock.
-            self.axes = [Axis("X", 0), Axis("Z", 1), Axis("T", 2)]
+            self.axes = [Axis("X", 0, reversed=True), Axis("Z", 1), Axis("T", 2)]
         else:
             raise ValueError("Unknown preset")
         self.spindle = Spindle(rpm, ramp, gear) if spindle else None

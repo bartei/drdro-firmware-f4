@@ -21,10 +21,15 @@ that DRO are lost on exit.
 
 | Preset | Input 0 | Input 1 | Input 2 | Input 3 |
 | --- | --- | --- | --- | --- |
-| `mill` | X | Y | Z | S |
-| `lathe` | X (cross slide) | Z (carriage) | T (tailstock) | S |
+| `mill` | X | Y, reversed | Z | S |
+| `lathe` | X (cross slide), reversed | Z (carriage) | T (tailstock) | S |
 
 `--no-spindle` omits S. Linear channels use 1000 counts/mm, S 3600 counts/rev.
+A reversed encoder counts down as the machine moves in the + direction; the
+panel shows true positions and the DRO needs a negative ratio.
+
+`--pi-blank` starts that copy with no settings, to practise entering them.
+[MACHINES.md](MACHINES.md) lists every value.
 
 ## Panel
 

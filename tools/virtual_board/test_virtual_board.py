@@ -260,7 +260,7 @@ class Board(unittest.IsolatedAsyncioTestCase):
         link.switch_spindle(True)             # the local switch still works
         client = await self.connect()
         status = await client.command("sta")
-        self.assertEqual(status["scales.pos"].split(",")[0], "1000")
+        self.assertEqual(status["scales.pos"].split(",")[0], "-1000")   # lathe X is reversed
         self.assertNotIn("scales.sync", status)
         self.assertEqual((await client.command("spindle"))["error"], "unknown command")
 

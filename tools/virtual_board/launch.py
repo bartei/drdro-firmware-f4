@@ -22,11 +22,22 @@ else:
 """
 
 
-def prepare_pi(machine, source, folder, port):
+# The sample machines' drives; MACHINES.md tells an operator the same values.
+SERVO = {
+    "mill": dict(elsMode=False, ratioNum=9, ratioDen=40),          # table: 1600 steps a turn
+    "lathe": dict(elsMode=True, leadScrewPitch=2.0, leadScrewPitchIn=False,
+                  leadScrewPitchSteps=800),
+}
+
+
+def prepare_pi(machine, source, folder, port, blank=False):
     if not (source / "dro" / "main.py").is_file():
         raise ValueError(f"Expected a Pi checkout containing dro/main.py in {source}")
     shutil.copytree(source / "dro", folder / "dro", ignore=shutil.ignore_patterns("__pycache__"))
+    # Blank leaves everything at the app's defaults, which means a serial link; point
+    # it at a port that does not exist so it cannot reach a real board meanwhile.
     (folder / "config.ini").write_text(
+        "[device]\nserial_port=/dev/drdro-virtual-none\n" if blank else
         f"[device]\ntransport=tcp\nhost=127.0.0.1\ntcp_port={port}\n"
         "current_mode=4\nrefresh_hz=50\n"
     )
@@ -38,6 +49,9 @@ def prepare_pi(machine, source, folder, port):
         (settings / f"{name}.yaml").write_text(json.dumps(values))
 
     save("FormatsDispatcher-0", hide_mouse_cursor=False, volume=0, metric_speed_unit="mm/sec")
+    if blank:
+        return
+    save("ServoBar-0", **SERVO[machine.preset])
     if machine.spindle:
         names = [axis.name for axis in machine.axes]
         save("Els-0", spindle_axis_index=len(names), z_axis_index=names.index("Z"),
@@ -45,7 +59,8 @@ def prepare_pi(machine, source, folder, port):
     for row, axis in enumerate(machine.channels):
         i = axis.index
         rotary = axis is machine.spindle
-        save(f"CoordBar-{i}", inputIndex=i, ratioNum=1, spindleMode=rotary,
+        save(f"CoordBar-{i}", inputIndex=i, ratioNum=1 if rotary else axis.sign,
+             spindleMode=rotary,
              ratioDen=1 if rotary else axis.per_unit,
              encoder_ppr=axis.per_turn if rotary else 1000)
         save(f"Axis-{i}", axis_name=axis.name, axis_index=row, spindleMode=rotary,
@@ -53,11 +68,11 @@ def prepare_pi(machine, source, folder, port):
 
 
 @contextmanager
-def pi_app(machine, source, folder, port, script=None):
+def pi_app(machine, source, folder, port, script=None, blank=False):
     if source is None:
         yield None
         return
-    prepare_pi(machine, source, folder, port)
+    prepare_pi(machine, source, folder, port, blank)
     env = dict(os.environ, HOME=str(folder), KIVY_HOME=str(folder / ".kivy"),
                XDG_CONFIG_HOME=str(folder / ".config"), PYTHONPATH=str(folder))
     # X11 looks for its cookie in HOME, which now points at the temporary folder.
