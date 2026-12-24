@@ -183,37 +183,46 @@ static inline void updateJogPosition(rampsHandler_t *data) {
   rampsSharedData_t *shared = &(data->shared);
   float interval = (float) shared->executionInterval / 100000000.0f;
 
+  /* Pulses go no faster than maxSpeed. Asking for more would queue steps that
+   * the motor still runs after the jog has been told to stop. */
+  float limit = shared->servo.maxSpeed > 0 ? shared->servo.maxSpeed : 0;
+  float jog = shared->servo.jogSpeed;
+  if (jog > limit) jog = limit;
+  if (jog < -limit) jog = -limit;
+  if (shared->servo.currentSpeed > limit) shared->servo.currentSpeed = limit;
+  if (shared->servo.currentSpeed < -limit) shared->servo.currentSpeed = -limit;
+
   // Start Pos
-  if (shared->servo.jogSpeed > 0) {
-    if (shared->servo.currentSpeed < shared->servo.jogSpeed) {
+  if (jog > 0) {
+    if (shared->servo.currentSpeed < jog) {
       shared->servo.currentSpeed += shared->servo.acceleration * interval;
       // max speed
-      if (shared->servo.currentSpeed > shared->servo.jogSpeed) {
-        shared->servo.currentSpeed = shared->servo.jogSpeed;
+      if (shared->servo.currentSpeed > jog) {
+        shared->servo.currentSpeed = jog;
       }
     }
   }
 
   // Start Neg
-  if (shared->servo.jogSpeed < 0) {
-    if (shared->servo.currentSpeed > shared->servo.jogSpeed) {
+  if (jog < 0) {
+    if (shared->servo.currentSpeed > jog) {
       shared->servo.currentSpeed -= shared->servo.acceleration * interval;
-      if (shared->servo.currentSpeed < shared->servo.jogSpeed) {
-        shared->servo.currentSpeed = shared->servo.jogSpeed;
+      if (shared->servo.currentSpeed < jog) {
+        shared->servo.currentSpeed = jog;
       }
     }
   }
 
   // Stop Pos/Neg
   if (shared->servo.currentSpeed > 0) {
-    if (shared->servo.currentSpeed > shared->servo.jogSpeed) {
+    if (shared->servo.currentSpeed > jog) {
       shared->servo.currentSpeed -= shared->servo.acceleration * interval;
       if (shared->servo.currentSpeed < 0) shared->servo.currentSpeed = 0;
     }
   }
 
   if (shared->servo.currentSpeed < 0) {
-    if (shared->servo.currentSpeed < shared->servo.jogSpeed) {
+    if (shared->servo.currentSpeed < jog) {
       shared->servo.currentSpeed += shared->servo.acceleration * interval;
       if (shared->servo.currentSpeed > 0) shared->servo.currentSpeed = 0;
     }
