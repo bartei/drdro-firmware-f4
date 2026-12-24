@@ -120,6 +120,11 @@ void RampsStartMotion(rampsHandler_t *rampsData) {
 
 static inline void updateIndexingPosition(rampsHandler_t *data) {
   rampsSharedData_t *shared = &(data->shared);
+  /* No move pending, the usual case in sync: skip the ramp's float math. */
+  if (shared->servo.stepsToGo == 0) {
+    shared->servo.currentSpeed = 0;
+    return;
+  }
   float interval = (float) shared->executionInterval / 100000000.0f;
   float stopDistance = (shared->servo.currentSpeed * shared->servo.currentSpeed / shared->servo.acceleration) / 2;
 
@@ -167,16 +172,11 @@ static inline void updateIndexingPosition(rampsHandler_t *data) {
     }
   }
 
-  if (shared->servo.stepsToGo == 0) {
-    // Security measure, end of travel
-    shared->servo.currentSpeed = 0;
-  } else {
-    int32_t positionIncrement = ((int32_t)((float)shared->servo.currentSpeed * (float)shared->executionInterval + (float)data->rampsDeltaPos.error) / 100000000);
-    data->rampsDeltaPos.error = ((int32_t)((float)shared->servo.currentSpeed * (float)shared->executionInterval + (float)data->rampsDeltaPos.error) % 100000000);
-    shared->servo.desiredSteps += positionIncrement;
-    shared->servo.stepsToGo -= positionIncrement;
-    shared->fastData.stepsToGo = shared->servo.stepsToGo;
-  }
+  int32_t positionIncrement = ((int32_t)((float)shared->servo.currentSpeed * (float)shared->executionInterval + (float)data->rampsDeltaPos.error) / 100000000);
+  data->rampsDeltaPos.error = ((int32_t)((float)shared->servo.currentSpeed * (float)shared->executionInterval + (float)data->rampsDeltaPos.error) % 100000000);
+  shared->servo.desiredSteps += positionIncrement;
+  shared->servo.stepsToGo -= positionIncrement;
+  shared->fastData.stepsToGo = shared->servo.stepsToGo;
 }
 
 static inline void updateJogPosition(rampsHandler_t *data) {
