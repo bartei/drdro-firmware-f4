@@ -266,7 +266,9 @@ RAM_FUNC void SynchroRefreshTimerIsr(rampsHandler_t *data) {
   if (shared->fastData.servoMode != 0 && servoCyclesCounter == 0) {
     int32_t change = (int32_t)(shared->servo.desiredSteps) - (int32_t)shared->servo.currentSteps;
     // generate pulses to reach desired position with the motor
-    uint32_t direction = 1;
+    /* An idle slot leaves DIR alone, so it must keep the recorded direction
+     * too: else the next move can raise STEP in the call that changes DIR. */
+    uint32_t direction = data->servoPreviousDirection;
 
     if (change > 0) {
       direction = 1;
