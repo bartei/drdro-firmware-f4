@@ -312,6 +312,23 @@ _Noreturn void userLedTask(__attribute__((unused)) void *argument) {
 
 const int32_t updateSpeedTaskTicks = 50;
 
+#define JOG_TIMEOUT_MS 1000
+
+/* A jog runs until told to stop, so a lost host would leave it turning. After
+ * JOG_TIMEOUT_MS with no command, ask for zero speed; the ISR ramps down at
+ * servo.acc. Any known command counts. A new jog needs a new servo.jog. */
+static void jogTimeout(rampsHandler_t *data) {
+  uint32_t commands = ProtocolCommands();
+  if (commands != data->commandsSeen) {
+    data->commandsSeen = commands;
+    data->quietPeriods = 0;
+  } else if (data->quietPeriods < JOG_TIMEOUT_MS / (updateSpeedTaskTicks * (int32_t) HAL_GetTickFreq())) {
+    data->quietPeriods++;
+  } else {
+    data->shared.servo.jogSpeed = 0;
+  }
+}
+
 _Noreturn void updateSpeedTask(void *argument) {
   rampsHandler_t *rampsData = (rampsHandler_t *) argument;
 
@@ -326,6 +343,7 @@ _Noreturn void updateSpeedTask(void *argument) {
     rampsData->shared.fastData.servoDesired = rampsData->shared.servo.desiredSteps;
 
     updateServoCadence(rampsData);
+    jogTimeout(rampsData);
 
     for (int i = 0; i < SCALES_COUNT; i++) {
       /* Update scale/spindle speed value, in steps per second:

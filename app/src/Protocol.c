@@ -40,6 +40,7 @@ static char    sPendEOL = 0;                   /* last terminator, for \r\n pair
 static char    sReady[PROTOCOL_LINE_MAX + 1];  /* last completed line             */
 static volatile uint8_t sReadyFlag = 0;
 static char    sLast[PROTOCOL_LINE_MAX + 1];   /* previous command (for repeat)   */
+static volatile uint32_t sCommands;            /* known commands run, for the jog timeout */
 
 /* ---- checksum (XOR-8, hex) — isolated so it can become CRC-8/16 later ---- */
 static uint8_t protoCksum(const char *buf, int len) {
@@ -317,7 +318,7 @@ void ProtocolProcessLine(char *line) {
   if (argc == 0) { respError("empty command"); respEnd(); return; }
 
   for (const cmd_t *c = kCommands; c->name; c++) {
-    if (strcmp(argv[0], c->name) == 0) { c->fn(argc, argv); respEnd(); return; }
+    if (strcmp(argv[0], c->name) == 0) { sCommands++; c->fn(argc, argv); respEnd(); return; }
   }
   respError("unknown command");
   respEnd();
@@ -362,6 +363,7 @@ void ProtocolService(void) {
 }
 
 uint32_t ProtocolActivity(void) { return sRxLines; }
+uint32_t ProtocolCommands(void) { return sCommands; }
 
 /* RX interrupt: one byte at a time → line buffer; wake the task on a full line. */
 void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart) {
