@@ -118,6 +118,18 @@ void RampsStartMotion(rampsHandler_t *rampsData) {
   HAL_TIM_Base_Start_IT(rampsData->synchroRefreshTimer);
 }
 
+/* Add acc * interval to the speed. A float speed of 1000 steps/s cannot take
+ * 20 us of 1 step/s^2, and near 32768 it takes 120 steps/s^2 at the wrong rate,
+ * so hold the change until it is worth speed / 65536. */
+__attribute__((always_inline)) static inline void rampAdd(rampsHandler_t *data, float change) {
+  float speed = data->shared.servo.currentSpeed;
+  data->rampPending += change;
+  if (__builtin_fabsf(data->rampPending) >= __builtin_fabsf(speed) * (1.0f / 65536.0f)) {
+    data->shared.servo.currentSpeed = speed + data->rampPending;
+    data->rampPending = 0;
+  }
+}
+
 static inline void updateIndexingPosition(rampsHandler_t *data) {
   rampsSharedData_t *shared = &(data->shared);
   float interval = (float) shared->executionInterval / 100000000.0f;
@@ -133,7 +145,7 @@ static inline void updateIndexingPosition(rampsHandler_t *data) {
   // Accelerate Pos
   if (shared->servo.stepsToGo > 0) {
     if ((float)shared->servo.stepsToGo > stopDistance && shared->servo.currentSpeed < cap) {
-      shared->servo.currentSpeed += shared->servo.acceleration * interval;
+      rampAdd(data, shared->servo.acceleration * interval);
       // max speed
       if (shared->servo.currentSpeed > cap) {
         shared->servo.currentSpeed = cap;
@@ -142,7 +154,7 @@ static inline void updateIndexingPosition(rampsHandler_t *data) {
 
     // Decelerate Pos
     if ((float)shared->servo.stepsToGo < stopDistance) {
-      shared->servo.currentSpeed -= shared->servo.acceleration * interval;
+      rampAdd(data, -shared->servo.acceleration * interval);
       if (shared->servo.currentSpeed < 0) {
         shared->servo.currentSpeed = 0;
       }
@@ -152,7 +164,7 @@ static inline void updateIndexingPosition(rampsHandler_t *data) {
   if (shared->servo.stepsToGo < 0) {
     // Accelerate Neg
     if (-(float)shared->servo.stepsToGo > stopDistance && -shared->servo.currentSpeed < cap) {
-      shared->servo.currentSpeed -= shared->servo.acceleration * interval;
+      rampAdd(data, -shared->servo.acceleration * interval);
       if (-shared->servo.currentSpeed > cap) {
         shared->servo.currentSpeed = -cap;
       }
@@ -160,7 +172,7 @@ static inline void updateIndexingPosition(rampsHandler_t *data) {
 
     // Decelerate Neg
     if (-(float)shared->servo.stepsToGo < stopDistance) {
-      shared->servo.currentSpeed += shared->servo.acceleration * interval;
+      rampAdd(data, shared->servo.acceleration * interval);
       if (shared->servo.currentSpeed > 0) {
         shared->servo.currentSpeed = 0;
       }
@@ -186,7 +198,7 @@ static inline void updateJogPosition(rampsHandler_t *data) {
   // Start Pos
   if (shared->servo.jogSpeed > 0) {
     if (shared->servo.currentSpeed < shared->servo.jogSpeed) {
-      shared->servo.currentSpeed += shared->servo.acceleration * interval;
+      rampAdd(data, shared->servo.acceleration * interval);
       // max speed
       if (shared->servo.currentSpeed > shared->servo.jogSpeed) {
         shared->servo.currentSpeed = shared->servo.jogSpeed;
@@ -197,7 +209,7 @@ static inline void updateJogPosition(rampsHandler_t *data) {
   // Start Neg
   if (shared->servo.jogSpeed < 0) {
     if (shared->servo.currentSpeed > shared->servo.jogSpeed) {
-      shared->servo.currentSpeed -= shared->servo.acceleration * interval;
+      rampAdd(data, -shared->servo.acceleration * interval);
       if (shared->servo.currentSpeed < shared->servo.jogSpeed) {
         shared->servo.currentSpeed = shared->servo.jogSpeed;
       }
@@ -207,14 +219,14 @@ static inline void updateJogPosition(rampsHandler_t *data) {
   // Stop Pos/Neg
   if (shared->servo.currentSpeed > 0) {
     if (shared->servo.currentSpeed > shared->servo.jogSpeed) {
-      shared->servo.currentSpeed -= shared->servo.acceleration * interval;
+      rampAdd(data, -shared->servo.acceleration * interval);
       if (shared->servo.currentSpeed < 0) shared->servo.currentSpeed = 0;
     }
   }
 
   if (shared->servo.currentSpeed < 0) {
     if (shared->servo.currentSpeed < shared->servo.jogSpeed) {
-      shared->servo.currentSpeed += shared->servo.acceleration * interval;
+      rampAdd(data, shared->servo.acceleration * interval);
       if (shared->servo.currentSpeed > 0) shared->servo.currentSpeed = 0;
     }
   }

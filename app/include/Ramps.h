@@ -126,6 +126,7 @@ typedef struct {
   deltaPosError_t scalesSyncDeltaPos[SCALES_COUNT];
   deltaPosError_t scalesSpeed[SCALES_COUNT];
   deltaPosError_t rampsDeltaPos;
+  float rampPending;     /* speed change not yet applied to servo.currentSpeed */
   uint32_t servoPreviousDirection;
 } rampsHandler_t;
 
