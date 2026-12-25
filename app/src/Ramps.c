@@ -183,37 +183,46 @@ static inline void updateJogPosition(rampsHandler_t *data) {
   rampsSharedData_t *shared = &(data->shared);
   float interval = (float) shared->executionInterval / 100000000.0f;
 
+  /* Pulses go no faster than maxSpeed. Asking for more would queue steps that
+   * the motor still runs after the jog has been told to stop. */
+  float limit = shared->servo.maxSpeed > 0 ? shared->servo.maxSpeed : 0;
+  float jog = shared->servo.jogSpeed;
+  if (jog > limit) jog = limit;
+  if (jog < -limit) jog = -limit;
+  if (shared->servo.currentSpeed > limit) shared->servo.currentSpeed = limit;
+  if (shared->servo.currentSpeed < -limit) shared->servo.currentSpeed = -limit;
+
   // Start Pos
-  if (shared->servo.jogSpeed > 0) {
-    if (shared->servo.currentSpeed < shared->servo.jogSpeed) {
+  if (jog > 0) {
+    if (shared->servo.currentSpeed < jog) {
       shared->servo.currentSpeed += shared->servo.acceleration * interval;
       // max speed
-      if (shared->servo.currentSpeed > shared->servo.jogSpeed) {
-        shared->servo.currentSpeed = shared->servo.jogSpeed;
+      if (shared->servo.currentSpeed > jog) {
+        shared->servo.currentSpeed = jog;
       }
     }
   }
 
   // Start Neg
-  if (shared->servo.jogSpeed < 0) {
-    if (shared->servo.currentSpeed > shared->servo.jogSpeed) {
+  if (jog < 0) {
+    if (shared->servo.currentSpeed > jog) {
       shared->servo.currentSpeed -= shared->servo.acceleration * interval;
-      if (shared->servo.currentSpeed < shared->servo.jogSpeed) {
-        shared->servo.currentSpeed = shared->servo.jogSpeed;
+      if (shared->servo.currentSpeed < jog) {
+        shared->servo.currentSpeed = jog;
       }
     }
   }
 
   // Stop Pos/Neg
   if (shared->servo.currentSpeed > 0) {
-    if (shared->servo.currentSpeed > shared->servo.jogSpeed) {
+    if (shared->servo.currentSpeed > jog) {
       shared->servo.currentSpeed -= shared->servo.acceleration * interval;
       if (shared->servo.currentSpeed < 0) shared->servo.currentSpeed = 0;
     }
   }
 
   if (shared->servo.currentSpeed < 0) {
-    if (shared->servo.currentSpeed < shared->servo.jogSpeed) {
+    if (shared->servo.currentSpeed < jog) {
       shared->servo.currentSpeed += shared->servo.acceleration * interval;
       if (shared->servo.currentSpeed > 0) shared->servo.currentSpeed = 0;
     }
@@ -314,6 +323,23 @@ _Noreturn void userLedTask(__attribute__((unused)) void *argument) {
 
 const int32_t updateSpeedTaskTicks = 50;
 
+#define JOG_TIMEOUT_MS 1000
+
+/* A jog runs until told to stop, so a lost host would leave it turning. After
+ * JOG_TIMEOUT_MS with no command, ask for zero speed; the ISR ramps down at
+ * servo.acc. Any known command counts. A new jog needs a new servo.jog. */
+static void jogTimeout(rampsHandler_t *data) {
+  uint32_t commands = ProtocolCommands();
+  if (commands != data->commandsSeen) {
+    data->commandsSeen = commands;
+    data->quietPeriods = 0;
+  } else if (data->quietPeriods < JOG_TIMEOUT_MS / (updateSpeedTaskTicks * (int32_t) HAL_GetTickFreq())) {
+    data->quietPeriods++;
+  } else {
+    data->shared.servo.jogSpeed = 0;
+  }
+}
+
 _Noreturn void updateSpeedTask(void *argument) {
   rampsHandler_t *rampsData = (rampsHandler_t *) argument;
 
@@ -328,6 +354,7 @@ _Noreturn void updateSpeedTask(void *argument) {
     rampsData->shared.fastData.servoDesired = rampsData->shared.servo.desiredSteps;
 
     updateServoCadence(rampsData);
+    jogTimeout(rampsData);
 
     for (int i = 0; i < SCALES_COUNT; i++) {
       /* Update scale/spindle speed value, in steps per second:
