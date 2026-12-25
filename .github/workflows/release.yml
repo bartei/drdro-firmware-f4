@@ -10,6 +10,12 @@ name: Release
 on:
   push:
     branches: [main, dev]
+  # Rebuild and attach the assets of an existing release (e.g. one whose upload failed).
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing release tag to (re)build assets for, e.g. v0.7.7'
+        required: true
 
 permissions:
   contents: write              # push the changelog commit, create tags and releases
@@ -22,7 +28,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # Don't run on the changelog commit semantic-release pushes back.
-    if: "!contains(github.event.head_commit.message, 'chore(release):')"
+    if: "github.event_name == 'push' && !contains(github.event.head_commit.message, 'chore(release):')"
     steps:
       - uses: actions/checkout@v4
         with:
@@ -49,9 +55,18 @@ jobs:
       - name: Semantic release (version -> build firmware -> tag -> publish + assets)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        # Publish to the tag this run created, never to "latest": publish's default picks the
+        # highest version tag in the repo, and a dev beta (v0.8.0-beta.1) outranks a stable
+        # patch (v0.7.6) -- the uploads then hit the beta's existing assets (HTTP 422) and the
+        # stable release stays empty. No tag on HEAD = no release this push, nothing to publish.
         run: |
           semantic-release version
-          semantic-release publish
+          TAG="$(git tag --points-at HEAD --list 'v*' | head -n1)"
+          if [ -n "$TAG" ]; then
+            semantic-release publish --tag "$TAG"
+          else
+            echo "No new release on this push; nothing to publish."
+          fi
 
       - name: Changelog report (job summary)
         env:
@@ -73,3 +88,44 @@ jobs:
           else
             echo "No release for this push (no version bump)." >> "$GITHUB_STEP_SUMMARY"
           fi
+
+  assets:
+    name: rebuild release assets (manual)
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Cache PlatformIO
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.platformio
+            ~/.cache/pip
+          key: pio-${{ runner.os }}-${{ hashFiles('app/platformio.ini', 'bootloader/platformio.ini') }}
+          restore-keys: pio-${{ runner.os }}-
+
+      - name: Install PlatformIO
+        run: pip install --upgrade platformio
+
+      - name: Build with the tag's version baked in, attach to its release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          gh release view "$TAG" >/dev/null      # the release must already exist
+          NEW_VERSION="${TAG#v}" tools/build-release.sh
+          gh release upload "$TAG" dist/* --clobber
+          {
+            echo "## Assets rebuilt for ${TAG}"
+            echo '```'
+            cat dist/SHA256SUMS.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
