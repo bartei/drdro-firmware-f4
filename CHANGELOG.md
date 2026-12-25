@@ -2,6 +2,14 @@
 
 <!-- version list -->
 
+## v0.7.4 (2026-12-25)
+
+### Bug Fixes
+
+- **motion**: Limit a jog to servo.max
+  ([`5cab0c6`](https://github.com/bartei/drdro-firmware-f4/commit/5cab0c62325b05694da4645af129f053b54fbf3d))
+
+
 ## v0.7.3 (2026-12-22)
 
 ### Bug Fixes
