@@ -2,6 +2,14 @@
 
 <!-- version list -->
 
+## v0.7.7 (2026-12-25)
+
+### Bug Fixes
+
+- **ramps**: Keep small accelerations from stalling
+  ([`4133938`](https://github.com/bartei/drdro-firmware-f4/commit/4133938ee68a404b9b8b0e6b54394c6360d86c64))
+
+
 ## v0.7.6 (2026-12-25)
 
 
