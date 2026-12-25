@@ -127,6 +127,8 @@ typedef struct {
   deltaPosError_t scalesSpeed[SCALES_COUNT];
   deltaPosError_t rampsDeltaPos;
   uint32_t servoPreviousDirection;
+  uint32_t commandsSeen;     /* jog timeout: last ProtocolCommands() value */
+  uint32_t quietPeriods;     /* speed task periods since it changed */
 } rampsHandler_t;
 
 void RampsStart(rampsHandler_t *rampsData);

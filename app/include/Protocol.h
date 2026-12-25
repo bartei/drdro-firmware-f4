@@ -26,6 +26,9 @@ void ProtocolStart(UART_HandleTypeDef *huart, rampsSharedData_t *shared);
 /** Count of processed commands — used by the LED task as a comm-activity tick. */
 uint32_t ProtocolActivity(void);
 
+/** Count of known commands run. Noise and bad checksums do not add to it. */
+uint32_t ProtocolCommands(void);
+
 /** Feed one received byte; assembles a line and flags it ready on \r / \n.
  *  Safe to call from the UART RX ISR (no blocking, no response emitted here). */
 void ProtocolFeedByte(uint8_t b);

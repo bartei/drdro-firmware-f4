@@ -87,7 +87,7 @@ typedef struct {
 | `scales.filt` | u16 | 4 | RW | `scales[N].filterValue` (encoder input filter, 0–15 = TIM ICxF; write reprograms the timer live; persisted as `scale_filter[N]`, default 5) |
 | `servo.max` | f32 | 1 | RW | `servo.maxSpeed` |
 | `servo.acc` | f32 | 1 | RW | `servo.acceleration` |
-| `servo.jog` | f32 | 1 | RW | `servo.jogSpeed` |
+| `servo.jog` | f32 | 1 | RW | `servo.jogSpeed`; set to 0 after 1 s with no known command |
 | `servo.idx` | f32 | 1 | RW | `servo.indexSpeed` (indexing/offset feedrate cap; 0 = use `servo.max`) |
 | `servo.mode` | u16 | 1 | RW | `fastData.servoMode` (0=off,1=sync/index,2=jog) |
 | `servo.pos` | u32 | 1 | RO | `servo.currentSteps` |
