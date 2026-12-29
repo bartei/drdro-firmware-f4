@@ -2,6 +2,19 @@
 
 <!-- version list -->
 
+## v0.7.8 (2026-12-29)
+
+### Bug Fixes
+
+- **motion**: Skip the index ramp when no move is pending
+  ([`122ad68`](https://github.com/bartei/drdro-firmware-f4/commit/122ad6846a5dc4d50a97f44f729ba3400523d9f8))
+
+### Continuous Integration
+
+- **release**: Publish assets to the run's own tag
+  ([`fbfe09f`](https://github.com/bartei/drdro-firmware-f4/commit/fbfe09f63ec21dd10347ed841c1a422936da8725))
+
+
 ## v0.7.7 (2026-12-25)
 
 ### Bug Fixes
